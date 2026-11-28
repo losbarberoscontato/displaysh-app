@@ -647,7 +647,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
             p_reason: draft.reason.trim(),
           });
       setMessage(error ? error.message : "Cancelamento de sessão registrado.");
-      if (!error) window.location.reload();
+      if (!error) returnToPlanAgenda();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível cancelar a sessão.");
     } finally {
@@ -712,7 +712,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
         p_reason: draft.observation.trim() || null,
       });
       setMessage(error ? error.message : "Sessão reagendada. O estabelecimento e os participantes serão avisados.");
-      if (!error) window.location.reload();
+      if (!error) returnToPlanAgenda();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível reagendar a sessão.");
     } finally {
@@ -735,13 +735,19 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
         p_new_barber_id: draft.barberId,
       });
       setMessage(error ? error.message : "Sessão reagendada. O estabelecimento e os participantes serão avisados.");
-      if (!error) window.location.reload();
+      if (!error) returnToPlanAgenda();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível reagendar a sessão.");
     } finally {
       setSessionActionBusy(false);
     }
   }
+  function returnToPlanAgenda() {
+    const url = new URL(window.location.href);
+    url.searchParams.set("aba", "agenda");
+    window.location.assign(url.toString());
+  }
+
   const route = (path: string) => `${path}${context?.organization.slug ? `?barbearia=${encodeURIComponent(context.organization.slug)}` : ""}`;
   const money = (cents: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
   const percentage = (basisPoints: number) => `${(basisPoints / 100).toFixed(2).replace(".", ",")}%`;
@@ -895,7 +901,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     <article className={styles.subscriptionCard}><p>{selectedProjectOffer.package?.description ?? "Pacote selecionado pelo gestor."}</p><small>{selectedProjectOffer.package?.sessions_count ?? 0} sessão(ões)</small><strong>{money(selectedProjectOffer.contracted_cents)}</strong><div className={styles.planActions}><button className={styles.subscriptionAction} type="button" onClick={() => void acceptProjectOffer(selectedProjectOffer)}>Confirmar assinatura</button><button className={styles.subscriptionSecondary} type="button" onClick={() => void declineProjectOffer(selectedProjectOffer)}>Recusar contrato</button></div></article>
   </section>;
 
-  if (view === "my-plan" && !selectedCustomerSubscription && !selectedCustomerProject) return <section className={styles.subscriptionStack}><Link href={route("/cliente/assinaturas")} className={styles.subscriptionBack}>← Voltar</Link><h1>{message ? "Carregando plano…" : "Plano indisponível"}</h1>{message && <p>{message}</p>}</section>;
+  if (view === "my-plan" && !selectedCustomerSubscription && !selectedCustomerProject) return <section className={styles.subscriptionStack}><h1>{message ? "Carregando plano…" : "Plano indisponível"}</h1>{message && <p>{message}</p>}</section>;
 
   if (view === "my-plan" && selectedCustomerProject) {
     const engagement = selectedCustomerProject;
@@ -1015,7 +1021,6 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
 
     return <section className={styles.subscriptionStack}>
       <header className={styles.activePlanHeader}>
-        <Link href={route("/cliente/assinaturas")} className={styles.subscriptionBack}>← Voltar</Link>
         <h1 className={styles.activePlanTitle}>{row.plan?.name ?? "Plano ativo"}</h1>
       </header>
       <article className={`${styles.subscriptionCard} ${styles.activePlanCard}`}>
@@ -1133,7 +1138,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   return (
     <section className={styles.subscriptionStack}>
       <header>
-        {view !== "my-plans" && <Link href={route("/cliente/assinaturas")} className={styles.subscriptionBack}>← Minhas Assinaturas</Link>}
+        {view !== "my-plans" && view !== "closed-plans" && <Link href={route("/cliente/assinaturas")} className={styles.subscriptionBack}>← Minhas Assinaturas</Link>}
         <h1>{view === "my-plan" ? selectedCustomerSubscription?.plan?.name ?? "Detalhes do plano" : view === "closed-plans" ? "Planos Encerrados" : "Minhas Assinaturas"}</h1>
       </header>
       {message && <p>{message}</p>}
