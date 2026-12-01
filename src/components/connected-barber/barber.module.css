@@ -26,6 +26,44 @@
 .scheduleExceptionFields{grid-template-columns:minmax(0,1fr)}
 .scheduleExceptionFields .scheduleReason{grid-column:auto}
 .scheduleExceptionFields input{width:100%;min-width:0;box-sizing:border-box}
+.scheduleExceptionList{margin-top:18px}
+.scheduleExceptionSubmit{display:inline-flex;align-items:center;gap:9px;white-space:nowrap}
+.scheduleDateTimeButton{width:100%;min-width:0;min-height:48px;display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.scheduleDateTimeButton>svg:first-child{flex:0 0 auto;color:var(--forest-700)}
+.scheduleDateTimeButton>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scheduleDateTimeButton>svg:last-child{flex:0 0 auto;color:var(--muted)}
+.scheduleDateTimeButton:focus-visible,.scheduleCalendarNav:focus-visible,.scheduleCalendarDay:focus-visible,.scheduleCalendarToday:focus-visible,.scheduleTimeOption:focus-visible{outline:3px solid color-mix(in srgb,var(--focus-ring,var(--amber-500)) 60%,transparent);outline-offset:2px}
+.scheduleDateTimeModal{z-index:50}
+.scheduleDateTimeDialog{width:min(760px,100%);max-height:min(90dvh,850px);overflow:auto;display:grid;gap:16px;padding:20px}
+.scheduleDateTimeHeader{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.scheduleDateTimeHeader h2{margin:0;font-size:1.25rem}
+.scheduleDateTimeHeader p{margin:5px 0 0;color:var(--muted);font-size:.9rem}
+.scheduleDateTimeHeader>svg{flex:0 0 auto;color:var(--forest-700)}
+.scheduleDateTimeSummary{padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--page-canvas);color:var(--ink);font-weight:750}
+.scheduleDateTimeSummary span{display:flex;align-items:center;gap:9px}
+.scheduleDateTimeSummary svg{flex:0 0 auto;color:var(--forest-700)}
+.scheduleDateTimePickerLayout{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(250px,.9fr);gap:16px;align-items:start}
+.scheduleCalendar,.scheduleTimePicker{min-width:0;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.scheduleCalendarHeader{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;text-align:center}
+.scheduleCalendarHeader strong{text-transform:capitalize}
+.scheduleCalendarNav{width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:9px;background:var(--page-canvas);color:var(--ink);cursor:pointer}
+.scheduleCalendarWeekdays,.scheduleCalendarDays{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center}
+.scheduleCalendarWeekdays{margin-bottom:5px;color:var(--muted);font-size:.75rem;font-weight:750}
+.scheduleCalendarWeekdays span{padding:4px 0}
+.scheduleCalendarDay{width:100%;aspect-ratio:1;display:grid;place-items:center;border:1px solid transparent;border-radius:50%;background:transparent;color:var(--ink);font:inherit;cursor:pointer}
+.scheduleCalendarDay:hover{background:color-mix(in srgb,var(--forest-800) 8%,var(--surface))}
+.scheduleCalendarDayOutside{color:var(--muted);opacity:.62}
+.scheduleCalendarDaySelected{background:var(--manager-action-bg,var(--forest-900));color:#fff;font-weight:800}
+.scheduleCalendarToday{margin-top:10px;padding:7px 9px;border:0;border-radius:8px;background:transparent;color:var(--manager-action-soft-text,var(--forest-800));font:inherit;font-size:.85rem;font-weight:750;cursor:pointer}
+.scheduleTimePicker h3{display:flex;align-items:center;gap:8px;margin:0;font-size:1rem}
+.scheduleTimePicker h3 svg{color:var(--forest-700)}
+.scheduleTimePicker>p{margin:6px 0 10px;color:var(--muted);font-size:.82rem}
+.scheduleTimeOptions{max-height:280px;overflow:auto;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:2px}
+.scheduleTimeOption{min-height:38px;padding:6px 3px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;font-size:.82rem;font-weight:650;cursor:pointer}
+.scheduleTimeOption:hover{border-color:var(--forest-700);background:color-mix(in srgb,var(--forest-800) 8%,var(--surface))}
+.scheduleTimeOptionSelected{border-color:var(--manager-action-bg,var(--forest-900));background:var(--manager-action-bg,var(--forest-900));color:#fff}
+.scheduleDateTimeActions{position:sticky;bottom:-20px;margin:0 -20px -20px;padding:12px 20px 20px;border-top:1px solid var(--border-soft);background:var(--surface)}
+@media(max-width:650px){.scheduleDateTimeButton{font-size:.92rem}.scheduleDateTimeDialog{max-height:92dvh;padding:15px;gap:12px}.scheduleDateTimePickerLayout{grid-template-columns:minmax(0,1fr);gap:10px}.scheduleCalendar,.scheduleTimePicker{padding:11px}.scheduleCalendarDays{gap:2px}.scheduleCalendarDay{font-size:.9rem}.scheduleTimeOptions{max-height:185px;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.scheduleDateTimeActions{bottom:-15px;margin:0 -15px -15px;padding:10px 15px 15px}}
 .scheduleSlotOptions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:8px}
 .scheduleIntervalForm .scheduleSlotOption{display:flex;align-items:center;gap:9px;min-width:0;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-weight:650;cursor:pointer}
 .scheduleIntervalForm .scheduleSlotOption input{width:18px;height:18px;flex:0 0 auto;margin:0;padding:0;accent-color:var(--forest-800)}

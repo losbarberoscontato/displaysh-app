@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarClock, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { CalendarClock, CalendarDays, ChevronLeft, ChevronRight, Clock3, Plus, Trash2 } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { localDateTimeToIso } from "@/components/connected-manager/format";
 import type { BarberAppContext } from "./types";
@@ -39,6 +39,59 @@ function dateTimeDefault(date: Date, timezone: string) {
   return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
 }
 
+function roundUpToQuarterHour(date: Date) {
+  const rounded = new Date(date);
+  rounded.setSeconds(0, 0);
+  const remainder = rounded.getMinutes() % 15;
+  if (remainder) rounded.setMinutes(rounded.getMinutes() + 15 - remainder);
+  return rounded;
+}
+
+function shiftMonth(monthKey: string, amount: number) {
+  const [year, month] = monthKey.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1 + amount, 1, 12));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function datePickerCells(monthKey: string) {
+  const [year, month] = monthKey.split("-").map(Number);
+  const firstOfMonth = new Date(Date.UTC(year, month - 1, 1, 12));
+  const offset = (firstOfMonth.getUTCDay() + 6) % 7;
+  const start = new Date(Date.UTC(year, month - 1, 1 - offset, 12));
+  return Array.from({ length: 42 }, (_, index) => {
+    const date = new Date(start);
+    date.setUTCDate(start.getUTCDate() + index);
+    return {
+      day: date.getUTCDate(),
+      dateKey: `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`,
+      outside: date.getUTCMonth() !== month - 1,
+    };
+  });
+}
+
+function formatPickerDateTime(value: string, timezone: string) {
+  try {
+    return new Intl.DateTimeFormat("pt-BR", {
+      weekday: "short",
+      day: "2-digit",
+      month: "long",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: timezone,
+      hourCycle: "h23",
+    }).format(new Date(localDateTimeToIso(value, timezone)));
+  } catch {
+    return value.replace("T", " · ");
+  }
+}
+
+const calendarWeekdays = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+const scheduleTimeOptions = Array.from({ length: 96 }, (_, index) => {
+  const minutes = index * 15;
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+});
+
 function formatExceptionPeriod(period: string, timezone: string) {
   const [start, end] = period.slice(1, -1).split(",").map((value) => new Date(value.trim().replace(/^"|"$/g, "")));
   if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return { day: "Período indisponível", time: "—" };
@@ -68,6 +121,10 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
   const [environmentId, setEnvironmentId] = useState("");
   const [exceptionStart, setExceptionStart] = useState("");
   const [exceptionEnd, setExceptionEnd] = useState("");
+  const [dateTimePicker, setDateTimePicker] = useState<"start" | "end" | null>(null);
+  const [pickerDraft, setPickerDraft] = useState("");
+  const [pickerMonth, setPickerMonth] = useState("");
+  const timePickerRef = useRef<HTMLDivElement>(null);
 
   const query = useMemo(() => `?barbearia=${encodeURIComponent(context.organization_slug)}`, [context.organization_slug]);
   const baseHref = `/barbeiro/escala${query}`;
@@ -81,8 +138,8 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
       const result = data as ScheduleData;
       setSchedule(result);
       if (initializeDefaults) {
-        const start = new Date(Date.now() + 60 * 60 * 1000);
-        const end = new Date(Date.now() + 2 * 60 * 60 * 1000);
+        const start = roundUpToQuarterHour(new Date(Date.now() + 60 * 60 * 1000));
+        const end = roundUpToQuarterHour(new Date(Date.now() + 2 * 60 * 60 * 1000));
         setExceptionStart(dateTimeDefault(start, result.timezone));
         setExceptionEnd(dateTimeDefault(end, result.timezone));
         setEnvironmentId(result.environments[0]?.id ?? "");
@@ -91,6 +148,47 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
     setLoading(false);
   }, [context.organization_id]);
   useEffect(() => { void Promise.resolve().then(() => load(true)); }, [load]);
+
+  useEffect(() => {
+    if (!dateTimePicker) return;
+    const list = timePickerRef.current;
+    const selected = list?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+    if (list && selected) {
+      const listBounds = list.getBoundingClientRect();
+      const selectedBounds = selected.getBoundingClientRect();
+      list.scrollTop += selectedBounds.top - listBounds.top - (list.clientHeight - selected.clientHeight) / 2;
+    }
+  }, [dateTimePicker, pickerDraft]);
+
+  useEffect(() => {
+    if (!dateTimePicker) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDateTimePicker(null);
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [dateTimePicker]);
+
+  function openDateTimePicker(target: "start" | "end") {
+    const value = target === "start" ? exceptionStart : exceptionEnd;
+    const draft = value || dateTimeDefault(roundUpToQuarterHour(new Date(Date.now() + 60 * 60 * 1000)), context.timezone);
+    setPickerDraft(draft);
+    setPickerMonth(draft.slice(0, 7));
+    setDateTimePicker(target);
+  }
+
+  function setPickerDate(dateKey: string) {
+    const time = pickerDraft.slice(11, 16) || "09:00";
+    setPickerDraft(`${dateKey}T${time}`);
+    setPickerMonth(dateKey.slice(0, 7));
+  }
+
+  function confirmDateTimePicker() {
+    if (!dateTimePicker) return;
+    if (dateTimePicker === "start") setExceptionStart(pickerDraft);
+    else setExceptionEnd(pickerDraft);
+    setDateTimePicker(null);
+  }
 
   async function refreshSlots(day: number, selectedEnvironmentId: string) {
     const requestId = ++slotRequestId.current;
@@ -193,6 +291,10 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
 
   async function saveException(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!exceptionStart || !exceptionEnd || exceptionStart >= exceptionEnd) {
+      setExceptionWarning({ title: "Período inválido", message: "O horário de fim precisa ser posterior ao horário de início." });
+      return;
+    }
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     setSaving(true);
@@ -205,12 +307,16 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
         p_exception_kind: "UNAVAILABLE",
       });
       formElement.reset();
-      const nextStart = new Date(Date.now() + 60 * 60 * 1000);
+      const nextStart = roundUpToQuarterHour(new Date(Date.now() + 60 * 60 * 1000));
       setExceptionStart(dateTimeDefault(nextStart, context.timezone));
       setExceptionEnd(dateTimeDefault(new Date(nextStart.getTime() + 60 * 60 * 1000), context.timezone));
     } catch (error) {
       const details = error instanceof Error ? error.message : "Não foi possível registrar a folga.";
-      if (/há um atendimento no intervalo escolhido/i.test(details)) {
+      if (/no work schedule covers selected exception period/i.test(details)) {
+        setExceptionWarning({ title: "Folga não adicionada", message: "Sua escala não possui horário cadastrado para todo o dia e horário selecionado. Escolha um período que esteja dentro da sua escala antes de adicionar a folga." });
+      } else if (/valid exception period required/i.test(details)) {
+        setExceptionWarning({ title: "Período inválido", message: "O horário de fim precisa ser posterior ao horário de início." });
+      } else if (/há um atendimento no intervalo escolhido/i.test(details)) {
         setExceptionWarning({ title: "Não foi possível adicionar a folga", message: details });
       } else setMessage(details);
     } finally {
@@ -319,14 +425,14 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
       {section === "nova-folga" && <>
         <form className={`${styles.card} ${styles.form}`} onSubmit={(event) => void saveException(event)}>
           <div className={`${styles.scheduleFormGrid} ${styles.scheduleExceptionFields}`}>
-            <label>Início<input type="datetime-local" required value={exceptionStart} onChange={(event) => setExceptionStart(event.target.value)} /></label>
-            <label>Fim<input type="datetime-local" required value={exceptionEnd} onChange={(event) => setExceptionEnd(event.target.value)} /></label>
+            <label>Início<button className={styles.scheduleDateTimeButton} type="button" aria-haspopup="dialog" onClick={() => openDateTimePicker("start")}><CalendarClock size={18} aria-hidden="true" /><span>{exceptionStart ? formatPickerDateTime(exceptionStart, context.timezone) : "Selecionar data e horário"}</span><ChevronRight size={17} aria-hidden="true" /></button></label>
+            <label>Fim<button className={styles.scheduleDateTimeButton} type="button" aria-haspopup="dialog" onClick={() => openDateTimePicker("end")}><CalendarClock size={18} aria-hidden="true" /><span>{exceptionEnd ? formatPickerDateTime(exceptionEnd, context.timezone) : "Selecionar data e horário"}</span><ChevronRight size={17} aria-hidden="true" /></button></label>
             <label className={styles.scheduleReason}>Motivo (opcional)<input name="reason" maxLength={240} /></label>
           </div>
-          <div className={styles.formActions}><button className={styles.button} disabled={saving}><CalendarClock size={15} /> {saving ? "Adicionando…" : "Adicionar"}</button></div>
+          <div className={styles.formActions}><button className={`${styles.button} ${styles.scheduleExceptionSubmit}`} disabled={saving}><CalendarClock size={17} aria-hidden="true" /> <span>{saving ? "Adicionando…" : "Adicionar"}</span></button></div>
         </form>
 
-        <section className={styles.card}>
+        <section className={`${styles.card} ${styles.scheduleExceptionList}`}>
           <h2>Folgas adicionadas</h2>
           {unavailableExceptions.length ? <div className={styles.scheduleTableWrap}>
             <table className={styles.scheduleTable} aria-label="Folgas adicionadas">
@@ -383,6 +489,40 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
         <h2 id="exception-warning-title">{exceptionWarning.title}</h2>
         <p>{exceptionWarning.message}</p>
         <div className={styles.formActions}><button className={styles.button} type="button" onClick={() => setExceptionWarning(null)}>Confirmar</button></div>
+      </section>
+    </div>}
+    {dateTimePicker && <div className={`${styles.modal} ${styles.scheduleDateTimeModal}`} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDateTimePicker(null); }}>
+      <section className={`${styles.dialog} ${styles.scheduleDateTimeDialog}`} role="dialog" aria-modal="true" aria-labelledby="schedule-date-time-title">
+        <header className={styles.scheduleDateTimeHeader}>
+          <div><h2 id="schedule-date-time-title">Definir {dateTimePicker === "start" ? "início" : "fim"}</h2><p>Escolha uma data e um horário para a folga.</p></div>
+          <CalendarDays size={21} aria-hidden="true" />
+        </header>
+        <div className={styles.scheduleDateTimeSummary}><span><CalendarClock size={18} aria-hidden="true" /> {formatPickerDateTime(pickerDraft, context.timezone)}</span></div>
+        <div className={styles.scheduleDateTimePickerLayout}>
+          <section className={styles.scheduleCalendar} aria-label="Calendário">
+            <header className={styles.scheduleCalendarHeader}>
+              <button className={styles.scheduleCalendarNav} type="button" aria-label="Mês anterior" onClick={() => setPickerMonth((current) => shiftMonth(current, -1))}><ChevronLeft size={18} /></button>
+              <strong>{new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${pickerMonth}-01T12:00:00Z`)).replace(/^\p{L}/u, (letter) => letter.toLocaleUpperCase("pt-BR"))}</strong>
+              <button className={styles.scheduleCalendarNav} type="button" aria-label="Próximo mês" onClick={() => setPickerMonth((current) => shiftMonth(current, 1))}><ChevronRight size={18} /></button>
+            </header>
+            <div className={styles.scheduleCalendarWeekdays} aria-hidden="true">{calendarWeekdays.map((day) => <span key={day}>{day}</span>)}</div>
+            <div className={styles.scheduleCalendarDays}>
+              {datePickerCells(pickerMonth).map((cell) => <button key={cell.dateKey} type="button" className={`${styles.scheduleCalendarDay} ${cell.outside ? styles.scheduleCalendarDayOutside : ""} ${pickerDraft.slice(0, 10) === cell.dateKey ? styles.scheduleCalendarDaySelected : ""}`} aria-label={`${cell.day} de ${new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "UTC" }).format(new Date(`${cell.dateKey}T12:00:00Z`))}`} aria-pressed={pickerDraft.slice(0, 10) === cell.dateKey} onClick={() => setPickerDate(cell.dateKey)}>{cell.day}</button>)}
+            </div>
+            <button className={styles.scheduleCalendarToday} type="button" onClick={() => setPickerDate(dateTimeDefault(new Date(), context.timezone).slice(0, 10))}>Ir para hoje</button>
+          </section>
+          <section className={styles.scheduleTimePicker} aria-label="Horários">
+            <h3><Clock3 size={17} aria-hidden="true" /> Horário</h3>
+            <p>Selecione um horário em intervalos de 15 minutos.</p>
+            <div ref={timePickerRef} className={styles.scheduleTimeOptions} role="group" aria-label="Selecionar horário">
+              {scheduleTimeOptions.map((time) => <button key={time} type="button" className={`${styles.scheduleTimeOption} ${pickerDraft.slice(11, 16) === time ? styles.scheduleTimeOptionSelected : ""}`} aria-pressed={pickerDraft.slice(11, 16) === time} onClick={() => setPickerDraft(`${pickerDraft.slice(0, 10)}T${time}`)}>{time}</button>)}
+            </div>
+          </section>
+        </div>
+        <div className={`${styles.formActions} ${styles.scheduleDateTimeActions}`}>
+          <button className={`${styles.button} ${styles.secondary}`} type="button" onClick={() => setDateTimePicker(null)}>Cancelar</button>
+          <button className={styles.button} type="button" onClick={confirmDateTimePicker}>Usar horário</button>
+        </div>
       </section>
     </div>}
   </>;
