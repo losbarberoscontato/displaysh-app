@@ -6,9 +6,20 @@ import styles from "./connected-manager.module.css";
 import type { AwaitedReturn } from "./utility-types";
 import type { loadDashboardData } from "./server";
 import { appointmentDisplayStatus } from "./appointment-display-status";
+import { BarberCashReconciliationCard } from "./barber-cash-reconciliation-card";
 
 type DashboardData = AwaitedReturn<typeof loadDashboardData>;
-type Props = Omit<DashboardData, "whatsapp" | "payablesTodayCents" | "commissionsTodayCents" | "cashBalanceCents"> & { whatsapp?: DashboardData["whatsapp"]; payablesTodayCents?: number; commissionsTodayCents?: number; cashBalanceCents?: number };
+type Props = Omit<DashboardData, "whatsapp" | "payablesTodayCents" | "commissionsTodayCents" | "cashBalanceCents" | "financialAccounts" | "barberCashSessions" | "barberCashReceipts" | "barberCashMovements" | "barberNames"> & {
+  whatsapp?: DashboardData["whatsapp"];
+  payablesTodayCents?: number;
+  commissionsTodayCents?: number;
+  cashBalanceCents?: number;
+  financialAccounts?: DashboardData["financialAccounts"];
+  barberCashSessions?: DashboardData["barberCashSessions"];
+  barberCashReceipts?: DashboardData["barberCashReceipts"];
+  barberCashMovements?: DashboardData["barberCashMovements"];
+  barberNames?: DashboardData["barberNames"];
+};
 
 export function ManagerDashboard(props: Props) {
   const now = new Date();
@@ -88,6 +99,14 @@ export function ManagerDashboard(props: Props) {
           <Link className={`${styles.button} ${styles.buttonSoft} ${styles.buttonSmall}`} href="/gestor/configuracoes/whatsapp">Ver WhatsApp</Link>
         </div>
       </Panel>
+      <BarberCashReconciliationCard
+        className={styles.span8}
+        barberCashSessions={props.barberCashSessions ?? []}
+        barberCashReceipts={props.barberCashReceipts ?? []}
+        barberCashMovements={props.barberCashMovements ?? []}
+        financialAccounts={props.financialAccounts ?? []}
+        barberNames={props.barberNames ?? {}}
+      />
     </div>
   </div>;
 }

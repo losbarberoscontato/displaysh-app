@@ -2164,6 +2164,11 @@ export async function loadDashboardData() {
     payableEntries,
     commissionLedger,
     accountBalances,
+    barberCashSessions,
+    barberCashReceipts,
+    barberCashMovements,
+    financialAccounts,
+    cashBarbers,
   ] = await Promise.all([
     supabase
       .from("organizations")
@@ -2218,6 +2223,35 @@ export async function loadDashboardData() {
       .from("financial_account_balances")
       .select("balance_cents")
       .eq("organization_id", organizationId),
+    supabase
+      .from("barber_cash_sessions")
+      .select("id,barber_id,business_date,status,expected_cents,reconciled_cents,variance_cents,variance_reason")
+      .eq("organization_id", organizationId)
+      .order("business_date", { ascending: false })
+      .limit(MANAGER_ROW_LIMIT),
+    supabase
+      .from("barber_cash_receipts")
+      .select("id,cash_session_id,appointment_id,financial_account_id,amount_cents,payment_method,status,created_at")
+      .eq("organization_id", organizationId)
+      .order("created_at", { ascending: false })
+      .limit(MANAGER_ROW_LIMIT),
+    supabase
+      .from("barber_cash_movements")
+      .select("id,organization_id,cash_session_id,barber_id,kind,description,issue_date,due_date,amount_cents,financial_account_id,counterparty_name_snapshot,status,created_at")
+      .eq("organization_id", organizationId)
+      .order("created_at", { ascending: false })
+      .limit(MANAGER_ROW_LIMIT),
+    supabase
+      .from("financial_accounts")
+      .select("id,organization_id,kind,name,bank_code,branch,account_number,description,opening_balance_cents,active")
+      .eq("organization_id", organizationId)
+      .eq("active", true)
+      .order("name"),
+    supabase
+      .from("barbers")
+      .select("id,display_name")
+      .eq("organization_id", organizationId)
+      .order("display_name"),
   ]);
   const organizationData = requireData(
     organization,
@@ -2286,5 +2320,27 @@ export async function loadDashboardData() {
         balance_cents: number;
       }>
     ).reduce((total, account) => total + account.balance_cents, 0),
+    barberCashSessions: barberCashSessions.error
+      ? []
+      : (requireData(barberCashSessions, "Caixas dos profissionais") as Array<{
+          id: string;
+          barber_id: string;
+          business_date: string;
+          status: "OPEN" | "RECONCILED";
+          expected_cents: number;
+          reconciled_cents: number | null;
+          variance_cents: number | null;
+          variance_reason: string | null;
+        }>),
+    barberCashReceipts: barberCashReceipts.error
+      ? []
+      : (requireData(barberCashReceipts, "Recebimentos dos caixas") as BarberCashReceiptRecord[]),
+    barberCashMovements: barberCashMovements.error
+      ? []
+      : (requireData(barberCashMovements, "Movimentações dos caixas") as BarberCashMovementRecord[]),
+    financialAccounts: requireData(financialAccounts, "Contas financeiras") as FinancialAccountRecord[],
+    barberNames: Object.fromEntries(
+      (cashBarbers.error ? [] : requireData(cashBarbers, "Equipe dos caixas") as Array<{ id: string; display_name: string }>).map((barber) => [barber.id, barber.display_name]),
+    ),
   };
 }

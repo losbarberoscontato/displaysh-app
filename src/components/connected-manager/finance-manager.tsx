@@ -10,7 +10,7 @@ import { ActionMessage, EmptyState, Field, Panel, StatusChip } from "./shared";
 import { assertResult, connectedClient, runMutation } from "./mutation-utils";
 import { FinanceSubnav } from "./cash-manager";
 import { addDateKey, appointmentServiceDateKey, DEFAULT_FINANCIAL_TIMEZONE, isDateKeyAtOrBefore, isReceivableAppointmentStatus, localDateKey } from "@/lib/domain/financial-receivables";
-import { BarberCashSessionReconciliation } from "./barber-cash-reconciliation";
+import { BarberCashReconciliationCard } from "./barber-cash-reconciliation-card";
 import styles from "./connected-manager.module.css";
 import { showManagerError } from "@/components/manager-error-dialog";
 
@@ -174,13 +174,18 @@ export function FinanceManager(props: Props) {
     <Panel title="Saldo das contas" description="Saldo atual de cada conta financeira, incluindo o caixa físico.">
       {props.financialAccounts.length === 0 ? <EmptyState title="Nenhuma conta financeira">Cadastre um banco ou caixa para acompanhar seus saldos.</EmptyState> : <div className={styles.accountBalances}>{props.financialAccounts.map((account) => <article className={styles.accountBalance} key={account.id}><span>{account.name}</span><strong>{formatCents(balanceByAccountId.get(account.id) ?? 0)}</strong><small>{account.kind === "CASH" ? "Caixa físico" : "Conta bancária"}</small></article>)}</div>}
     </Panel>
-    <Panel title="Conferência de Caixa" description="Caixas abertos devem ser conciliados por esta aba.">
-      <section className={styles.list} aria-label="Caixas dos profissionais"><h3>Caixas dos profissionais</h3><BarberCashSessionReconciliation sessions={props.barberCashSessions} receipts={props.barberCashReceipts} movements={props.barberCashMovements} financialAccounts={props.financialAccounts} barberNames={props.barberNames} setMessage={setMessage} onSaved={() => router.refresh()} /></section>
+    <BarberCashReconciliationCard
+      barberCashSessions={props.barberCashSessions}
+      barberCashReceipts={props.barberCashReceipts}
+      barberCashMovements={props.barberCashMovements}
+      financialAccounts={props.financialAccounts}
+      barberNames={props.barberNames}
+    >
       {props.refundJobs.length > 0 || props.outboxIssues.length > 0 ? <div className={styles.grid}>
         <section className={styles.span6}><h3>Reembolsos</h3><div className={styles.list}>{props.refundJobs.map((job) => <article className={styles.card} key={job.id}><div className={styles.cardTop}><strong>{formatCents(job.amount_cents)}</strong><span className={`${styles.chip} ${job.status === "SEND_UNKNOWN" ? styles.chipDanger : styles.chipWarn}`}>{job.status}</span></div><small className={styles.muted}>Tentativas: {job.attempts} · agendamento {job.appointment_id.slice(0, 8)}</small>{job.last_error && <small>{job.last_error}</small>}<p className={styles.muted}>{job.status === "SEND_UNKNOWN" ? "Confirme no Mercado Pago antes de qualquer nova ação. Não reenvie às cegas." : "O worker seguirá retry quando aplicável; acompanhe o próximo processamento."}</p></article>)}</div></section>
         <section className={styles.span6}><h3>WhatsApp</h3><div className={styles.list}>{props.outboxIssues.map((item) => <article className={styles.card} key={item.id}><div className={styles.cardTop}><strong>{item.template_key}</strong><span className={`${styles.chip} ${item.status === "SEND_UNKNOWN" ? styles.chipDanger : styles.chipWarn}`}>{item.status}</span></div><small className={styles.muted}>{item.recipient_e164} · tentativas {item.attempts}</small>{item.last_error && <small>{item.last_error}</small>}<p className={styles.muted}>{item.status === "SEND_UNKNOWN" ? "Entrega pode ter ocorrido. Confira no provedor e não dispare duplicado." : "Falha registrada; retry permanece responsabilidade do worker."}</p></article>)}</div></section>
       </div> : <p className={styles.muted}>Sem reembolsos ou mensagens em estado de conciliação.</p>}
-    </Panel>
+    </BarberCashReconciliationCard>
     <Panel className={styles.hidden} title="Saldos por agendamento" description="Pagamento e reembolso manual geram eventos compensatórios" action={<button className={styles.button} type="button" disabled={!eligibleAppointments.length} onClick={() => setShowManual((value) => !value)}>Registrar evento manual</button>}>
       {showManual && <form className={styles.form} onSubmit={recordManual}><Field label="Ação"><select name="action"><option value="payment">Pagamento recebido</option><option value="refund">Reembolso realizado</option></select></Field><Field label="Agendamento"><select name="appointment_id">{eligibleAppointments.map((appointment) => <option key={appointment.id} value={appointment.id}>{customerById.get(appointment.customer_id)?.full_name} · {formatRange(appointment.service_period)}</option>)}</select></Field><Field label="Valor (R$)"><input name="amount" required inputMode="decimal" /></Field><Field label="Referência"><input name="reference" required placeholder="PIX, comprovante ou protocolo" /></Field><div className={`${styles.toolbarGroup} ${styles.formWide}`}><button className={styles.button}>Registrar no ledger</button><button className={`${styles.button} ${styles.buttonSoft}`} type="button" onClick={() => setShowManual(false)}>Cancelar</button></div></form>}
       {props.appointments.length === 0 ? <EmptyState title="Sem movimentação">O financeiro aparecerá após o primeiro agendamento real.</EmptyState> : <div className={styles.list}>{props.appointments.slice(0, 100).map((appointment) => { const item = financialById.get(appointment.id); return <article className={styles.row} key={appointment.id}><span className={styles.rowTitle}><strong>{customerById.get(appointment.customer_id)?.full_name ?? "Cliente"}</strong><small>{formatRange(appointment.service_period)}</small></span><span>Pago {formatCents(item?.net_paid_cents)}</span><span>Saldo {formatCents(item?.outstanding_cents ?? appointment.total_cents_snapshot)}</span><StatusChip active={item?.financial_status === "PAID"} label={item?.financial_status ?? "UNPAID"} /><span /></article>; })}</div>}
