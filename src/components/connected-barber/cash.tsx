@@ -198,7 +198,7 @@ export function BarberCash({ context, sessions, receipts, movements, accounts, a
       {accountBalances.length === 0 ? <div className={managerStyles.formWide}><EmptyState title="Nenhuma conta liberada">Peça ao gestor para liberar contas financeiras para lançamentos do seu caixa.</EmptyState></div> : accountBalances.map((account) => <article className={managerStyles.accountBalance} key={account.id}><span>{account.name}</span><strong>{money.format(account.balance_cents / 100)}</strong><small>{account.kind === "CASH" ? "Caixa físico" : "Conta bancária"}</small></article>)}
     </section>}
 
-    {activeView === "cash" && <section className={managerStyles.panel}>
+    {activeView === "cash" && <section className={`${managerStyles.panel} ${styles.cashPanel}`}>
       <div className={styles.cashPanelHeader}><div><h2>Movimentações do período</h2><p>{openSession ? `Aberto desde ${dateLabel(openSession.business_date, context.timezone)} · receitas e despesas até o próximo fechamento` : "O caixa abre no primeiro lançamento do profissional."}</p></div></div>
       {cashRows.length === 0 ? <EmptyState title="Sem movimentações">Crie um lançamento para iniciar o seu caixa.</EmptyState> : <MovementTable rows={cashRows} timezone={context.timezone} onEdit={(row) => row.source === "manual" ? setEditingMovement(row.movement ?? null) : setEditingReceipt(row.receipt ?? null)} onReverse={(row) => setPendingReverse(row.source === "manual" ? { movement: row.movement } : { receipt: row.receipt })} />}
     </section>}
@@ -253,7 +253,7 @@ function cashRowsForSession(sessionId: string, receipts: BarberCashReceipt[], mo
 }
 
 function MovementTable({ rows, timezone, onEdit, onReverse }: { rows: CashRow[]; timezone: string; onEdit?: (row: CashRow) => void; onReverse?: (row: CashRow) => void }) {
-  return <div className={styles.cashMovementsTableWrap}>
+  return <div className={styles.cashMovementsTableWrap} role="region" aria-label="Tabela de movimentações. Deslize horizontalmente para ver todas as colunas." tabIndex={0}>
     <table className={styles.cashMovementsTable}>
       <caption className={styles.cashTableCaption}>Receitas e despesas do caixa individual</caption>
       <thead><tr><th>Cliente/Fornecedor</th><th>Data</th><th>Data Com.</th><th>Valor</th><th>Conta</th><th>Ações</th></tr></thead>
