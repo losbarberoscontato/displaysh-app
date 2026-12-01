@@ -15,9 +15,11 @@ type Environment = { id: string; name: string; location_id: string };
 type Exception = { id: string; kind: "UNAVAILABLE" | "AVAILABLE_OVERRIDE"; service_period: string; reason: string | null };
 type ChangeMessage = { id: string; message: string; created_at: string; details: { actor_role?: string } };
 type ScheduleData = { barber_id: string; timezone: string; intervals: Interval[]; environments: Environment[]; exceptions: Exception[]; messages: ChangeMessage[] };
-export type ScheduleSection = "overview" | "folgas" | "historico" | "nova-folga";
+export type ScheduleSection = "overview" | "historico" | "nova-folga";
 
 function scheduleMutationError(message: string) {
+  if (/exception period has future appointments and cannot be blocked/i.test(message)) return "Há um atendimento no intervalo escolhido. A folga não foi adicionada.";
+  if (/exception period has future appointments and cannot be changed/i.test(message)) return "Há um atendimento no período selecionado. A folga não pode ser excluída.";
   if (/future appointments|cannot be changed|cannot be blocked/i.test(message)) return "Há um atendimento agendado nesse horário. Reagende ou cancele antes de alterar a escala.";
   if (/no active agenda environment|select an active agenda environment/i.test(message)) return "Escolha um ambiente ativo para esta escala.";
   if (/environment already has a work interval/i.test(message)) return "Este horário acabou de ser ocupado por outro profissional nesta sala. Escolha outro horário disponível.";
@@ -37,11 +39,13 @@ function dateTimeDefault(date: Date, timezone: string) {
   return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
 }
 
-function displayPeriod(period: string, timezone: string) {
+function formatExceptionPeriod(period: string, timezone: string) {
   const [start, end] = period.slice(1, -1).split(",").map((value) => new Date(value.trim().replace(/^"|"$/g, "")));
-  if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return "Período indisponível";
-  const formatter = new Intl.DateTimeFormat("pt-BR", { timeZone: timezone, dateStyle: "short", timeStyle: "short" });
-  return `${formatter.format(start)} – ${formatter.format(end)}`;
+  if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return { day: "Período indisponível", time: "—" };
+  const weekday = new Intl.DateTimeFormat("pt-BR", { timeZone: timezone, weekday: "short" }).format(start).replace(/\.$/, "");
+  const day = `${weekday.charAt(0).toLocaleUpperCase("pt-BR")}${weekday.slice(1)} ${new Intl.DateTimeFormat("pt-BR", { timeZone: timezone, day: "2-digit", month: "2-digit", year: "2-digit" }).format(start)}`;
+  const time = new Intl.DateTimeFormat("pt-BR", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return { day, time: `${time.format(start)}–${time.format(end)}` };
 }
 
 export function BarberSchedule({ context, section = "overview" }: { context: BarberAppContext; section?: ScheduleSection }) {
@@ -51,7 +55,9 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [scheduleWarning, setScheduleWarning] = useState("");
+  const [exceptionWarning, setExceptionWarning] = useState<{ title: string; message: string } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Interval | null>(null);
+  const [pendingExceptionDelete, setPendingExceptionDelete] = useState<Exception | null>(null);
   const [expandedDay, setExpandedDay] = useState<number | null>(null);
   const [editorDay, setEditorDay] = useState<number | null>(null);
   const [availableSlots, setAvailableSlots] = useState<AvailableSlot[]>([]);
@@ -65,7 +71,7 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
 
   const query = useMemo(() => `?barbearia=${encodeURIComponent(context.organization_slug)}`, [context.organization_slug]);
   const baseHref = `/barbeiro/escala${query}`;
-  const sectionHref = (target: "folgas" | "historico" | "nova-folga") => `/barbeiro/escala/${target}${query}`;
+  const sectionHref = (target: "historico" | "nova-folga") => `/barbeiro/escala/${target}${query}`;
   const load = useCallback(async (initializeDefaults = false) => {
     const supabase = getSupabaseBrowserClient();
     if (!supabase) { setMessage("Supabase indisponível."); setLoading(false); return; }
@@ -187,7 +193,8 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
 
   async function saveException(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     setSaving(true);
     setMessage("");
     try {
@@ -197,9 +204,15 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
         p_reason: String(form.get("reason") ?? "").trim() || null,
         p_exception_kind: "UNAVAILABLE",
       });
-      router.push(sectionHref("folgas"));
+      formElement.reset();
+      const nextStart = new Date(Date.now() + 60 * 60 * 1000);
+      setExceptionStart(dateTimeDefault(nextStart, context.timezone));
+      setExceptionEnd(dateTimeDefault(new Date(nextStart.getTime() + 60 * 60 * 1000), context.timezone));
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Não foi possível registrar a folga.");
+      const details = error instanceof Error ? error.message : "Não foi possível registrar a folga.";
+      if (/há um atendimento no intervalo escolhido/i.test(details)) {
+        setExceptionWarning({ title: "Não foi possível adicionar a folga", message: details });
+      } else setMessage(details);
     } finally {
       setSaving(false);
     }
@@ -214,6 +227,7 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
     } catch (error) {
       const details = error instanceof Error ? error.message : "Não foi possível excluir o item.";
       if (action === "DELETE_INTERVAL" && /não é possível remover/i.test(details)) setScheduleWarning(details);
+      else if (action === "DELETE_EXCEPTION" && /folga não pode ser excluída/i.test(details)) setExceptionWarning({ title: "Folga não pode ser excluída", message: details });
       else setMessage(details);
     } finally {
       setSaving(false);
@@ -223,15 +237,16 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
   const intervals = schedule?.intervals ?? [];
   const environments = schedule?.environments ?? [];
   const exceptions = schedule?.exceptions ?? [];
+  const unavailableExceptions = exceptions.filter((item) => item.kind === "UNAVAILABLE");
   const changes = schedule?.messages ?? [];
-  const pageTitle = section === "folgas" ? "Folgas e exceções" : section === "historico" ? "Histórico da escala" : section === "nova-folga" ? "Adicionar folga ou exceção" : "Escala";
+  const pageTitle = section === "historico" ? "Histórico da escala" : section === "nova-folga" ? "Adicionar folga" : "Escala";
   const backHref = baseHref;
 
   return <>
     <section className={styles.hero}>
       <div>
         <h1 className={styles.title}>{pageTitle}</h1>
-        {section !== "overview" && <Link className={styles.switcher} href={backHref}>← Voltar para Escala</Link>}
+        {section === "historico" && <Link className={styles.switcher} href={backHref}>← Voltar para Escala</Link>}
       </div>
     </section>
     {message && <p className={styles.notice} role="status">{message}</p>}
@@ -296,25 +311,40 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
           </div>
         </section>
         <div className={styles.scheduleShortcuts}>
-          <Link className={`${styles.card} ${styles.scheduleShortcut}`} href={sectionHref("nova-folga")}><span><CalendarClock size={19} /><strong>Adicionar folga ou exceção</strong><small>Cadastrar uma data e horário indisponível</small></span><ChevronRight size={19} /></Link>
-          <Link className={`${styles.card} ${styles.scheduleShortcut}`} href={sectionHref("folgas")}><span><CalendarClock size={19} /><strong>Folgas e exceções cadastradas</strong><small>{exceptions.length ? `${exceptions.length} cadastradas` : "Consultar e remover períodos"}</small></span><ChevronRight size={19} /></Link>
+          <Link className={`${styles.card} ${styles.scheduleShortcut}`} href={sectionHref("nova-folga")}><span><CalendarClock size={19} /><strong>Adicionar folga</strong><small>Cadastrar uma data e horário indisponível</small></span><ChevronRight size={19} /></Link>
           <Link className={`${styles.card} ${styles.scheduleShortcut}`} href={sectionHref("historico")}><span><CalendarClock size={19} /><strong>Histórico de alterações</strong><small>Ver quem alterou a escala e quando</small></span><ChevronRight size={19} /></Link>
         </div>
       </>}
 
-      {section === "nova-folga" && <form className={`${styles.card} ${styles.form}`} onSubmit={(event) => void saveException(event)}>
-        <div className={styles.scheduleFormGrid}>
-          <label>Início<input type="datetime-local" required value={exceptionStart} onChange={(event) => setExceptionStart(event.target.value)} /></label>
-          <label>Fim<input type="datetime-local" required value={exceptionEnd} onChange={(event) => setExceptionEnd(event.target.value)} /></label>
-          <label className={styles.scheduleReason}>Motivo (opcional)<input name="reason" maxLength={240} /></label>
-        </div>
-        <div className={styles.formActions}><button className={styles.button} disabled={saving}><CalendarClock size={15} /> {saving ? "Salvando…" : "Salvar folga ou exceção"}</button></div>
-      </form>}
+      {section === "nova-folga" && <>
+        <form className={`${styles.card} ${styles.form}`} onSubmit={(event) => void saveException(event)}>
+          <div className={`${styles.scheduleFormGrid} ${styles.scheduleExceptionFields}`}>
+            <label>Início<input type="datetime-local" required value={exceptionStart} onChange={(event) => setExceptionStart(event.target.value)} /></label>
+            <label>Fim<input type="datetime-local" required value={exceptionEnd} onChange={(event) => setExceptionEnd(event.target.value)} /></label>
+            <label className={styles.scheduleReason}>Motivo (opcional)<input name="reason" maxLength={240} /></label>
+          </div>
+          <div className={styles.formActions}><button className={styles.button} disabled={saving}><CalendarClock size={15} /> {saving ? "Adicionando…" : "Adicionar"}</button></div>
+        </form>
 
-      {section === "folgas" && <section className={styles.card}>
-        <h2>Folgas e exceções cadastradas</h2>
-        {exceptions.length ? <div className={styles.list}>{exceptions.map((item) => <article className={styles.row} key={item.id}><span><strong>{displayPeriod(item.service_period, schedule?.timezone ?? context.timezone)}</strong><small>{item.reason || (item.kind === "UNAVAILABLE" ? "Indisponibilidade" : "Horário especial")}</small></span><button className={`${styles.button} ${styles.dangerButton}`} type="button" disabled={saving} onClick={() => void remove("DELETE_EXCEPTION", item.id)}><Trash2 size={14} /> Remover</button></article>)}</div> : <p className={styles.muted}>Nenhuma folga futura cadastrada.</p>}
-      </section>}
+        <section className={styles.card}>
+          <h2>Folgas adicionadas</h2>
+          {unavailableExceptions.length ? <div className={styles.scheduleTableWrap}>
+            <table className={styles.scheduleTable} aria-label="Folgas adicionadas">
+              <thead><tr><th scope="col">Dia</th><th scope="col">Horário</th><th scope="col" aria-label="Ações" /></tr></thead>
+              <tbody>{unavailableExceptions.map((item) => {
+                const period = formatExceptionPeriod(item.service_period, schedule?.timezone ?? context.timezone);
+                return <tr key={item.id}>
+                  <td>{period.day}</td>
+                  <td>{period.time}</td>
+                  <td><div className={styles.scheduleTableActions}>
+                    <button className={`${styles.button} ${styles.scheduleIconButton} ${styles.scheduleDeleteButton}`} type="button" aria-label={`Excluir folga ${period.day}, ${period.time}`} title="Excluir folga" disabled={saving} onClick={() => setPendingExceptionDelete(item)}><Trash2 size={17} /></button>
+                  </div></td>
+                </tr>;
+              })}</tbody>
+            </table>
+          </div> : <p className={styles.muted}>Nenhuma folga cadastrada.</p>}
+        </section>
+      </>}
 
       {section === "historico" && <section className={styles.card}>
         <h2>Alterações recentes</h2>
@@ -336,6 +366,23 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
           <button className={`${styles.button} ${styles.secondary}`} type="button" onClick={() => setPendingDelete(null)}>Cancelar</button>
           <button className={`${styles.button} ${styles.dangerButton}`} type="button" disabled={saving} onClick={() => { const item = pendingDelete; setPendingDelete(null); if (item) void remove("DELETE_INTERVAL", item.id); }}><Trash2 size={16} /> Excluir horário</button>
         </div>
+      </section>
+    </div>}
+    {pendingExceptionDelete && <div className={styles.modal} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingExceptionDelete(null); }}>
+      <section className={styles.dialog} role="alertdialog" aria-modal="true" aria-labelledby="exception-delete-title" aria-describedby="exception-delete-description">
+        <h2 id="exception-delete-title">Excluir folga?</h2>
+        <p id="exception-delete-description">Confirma excluir a folga de {formatExceptionPeriod(pendingExceptionDelete.service_period, schedule?.timezone ?? context.timezone).day}, das {formatExceptionPeriod(pendingExceptionDelete.service_period, schedule?.timezone ?? context.timezone).time}?</p>
+        <div className={styles.formActions}>
+          <button className={`${styles.button} ${styles.secondary}`} type="button" onClick={() => setPendingExceptionDelete(null)}>Cancelar</button>
+          <button className={`${styles.button} ${styles.dangerButton}`} type="button" disabled={saving} onClick={() => { const item = pendingExceptionDelete; setPendingExceptionDelete(null); if (item) void remove("DELETE_EXCEPTION", item.id); }}><Trash2 size={16} /> Excluir folga</button>
+        </div>
+      </section>
+    </div>}
+    {exceptionWarning && <div className={styles.modal} role="presentation">
+      <section className={styles.dialog} role="alertdialog" aria-modal="true" aria-labelledby="exception-warning-title">
+        <h2 id="exception-warning-title">{exceptionWarning.title}</h2>
+        <p>{exceptionWarning.message}</p>
+        <div className={styles.formActions}><button className={styles.button} type="button" onClick={() => setExceptionWarning(null)}>Confirmar</button></div>
       </section>
     </div>}
   </>;

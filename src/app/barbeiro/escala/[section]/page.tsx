@@ -5,10 +5,14 @@ import { BarberShell } from "@/components/connected-barber/barber-shell";
 import { getBarberAccessState, getBarberAppContext } from "@/lib/barber-server";
 import { barberLoginHref } from "@/lib/barber-auth";
 
-const sections = new Set<ScheduleSection>(["folgas", "historico", "nova-folga"]);
+const sections = new Set<ScheduleSection>(["historico", "nova-folga"]);
 
 export default async function BarberScheduleSectionPage({ params, searchParams }: { params: Promise<{ section: string }>; searchParams: Promise<{ barbearia?: string }> }) {
   const [{ section }, query] = await Promise.all([params, searchParams]);
+  if (section === "folgas") {
+    const queryString = query.barbearia ? `?barbearia=${encodeURIComponent(query.barbearia)}` : "";
+    redirect(`/barbeiro/escala/nova-folga${queryString}`);
+  }
   if (!sections.has(section as ScheduleSection)) notFound();
   const access = await getBarberAccessState();
   if (!access) redirect(barberLoginHref(`/barbeiro/escala/${section}`, query.barbearia));
