@@ -327,6 +327,7 @@ export interface CommissionPayoutSettlementRecord {
   tags: string | null;
   payment_method: string;
   reference: string | null;
+  created_by?: string | null;
 }
 
 export interface CommissionPayoutSettlementReversalRecord {
@@ -336,6 +337,7 @@ export interface CommissionPayoutSettlementReversalRecord {
   amount_cents: number;
   reversed_on: string;
   reason: string;
+  created_by?: string | null;
 }
 
 export interface MerchantAccountRecord {
@@ -554,6 +556,7 @@ export interface FinancialSettlementRecord {
   id: string;
   entry_id: string;
   financial_account_id: string;
+  created_by?: string | null;
   kind: "SETTLEMENT" | "REVERSAL";
   source_settlement_id?: string | null;
   amount_cents: number;
@@ -579,6 +582,7 @@ export interface AppointmentCashActivityRecord {
   conciliation_at?: string | null;
   reconciliation_id?: number | null;
   reconciliation_label?: string | null;
+  created_by?: string | null;
   display_description: string;
   financial_status: string;
   cash_remaining_cents?: number;
@@ -594,6 +598,8 @@ export interface BarberCashReceiptRecord {
   payment_method: string;
   status: "PENDING_RECONCILIATION" | "RECONCILED" | "REVERSED";
   created_at: string;
+  payment_transaction_id?: string | null;
+  created_by?: string | null;
 }
 
 export interface BarberCashMovementRecord {
@@ -610,6 +616,9 @@ export interface BarberCashMovementRecord {
   counterparty_name_snapshot: string | null;
   status: "PENDING_RECONCILIATION" | "RECONCILED" | "REVERSED";
   created_at: string;
+  financial_entry_id?: string | null;
+  created_by?: string | null;
+  reconciliation_id?: number | null;
 }
 
 export interface BarberCashClosureReportRecord {

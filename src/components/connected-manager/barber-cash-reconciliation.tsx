@@ -18,6 +18,7 @@ export type BarberCashSession = {
   reconciled_cents: number | null;
   variance_cents: number | null;
   variance_reason: string | null;
+  reconciliation_id?: number | null;
 };
 
 type AccountBreakdown = {
@@ -105,7 +106,10 @@ export function BarberCashSessionReconciliation({ sessions, receipts = [], movem
       const reconciled = session.status === "RECONCILED";
       return <article className={styles.row} key={session.id}>
         <span className={styles.rowTitle}><strong>{barberNames[session.barber_id] ?? "Profissional"}</strong><small>Desde {formatBusinessDate(session.business_date)} · saldo esperado {formatCents(session.expected_cents)}{reconciled && session.reconciled_cents !== null ? ` · saldo contado ${formatCents(session.reconciled_cents)}` : ""}</small></span>
-        <StatusChip active={reconciled} label={reconciled ? "Conciliado" : "Aberto"} />
+        <span className={styles.reconciliationStatus}>
+          <StatusChip active={reconciled} label={reconciled ? "Conciliado" : "Aberto"} />
+          {reconciled && session.reconciliation_id != null && <small className={styles.reconciliationReference}>Conciliação #{session.reconciliation_id}</small>}
+        </span>
         <span className={styles.rowActions}>{!reconciled && <button className={`${styles.button} ${styles.buttonSmall}`} type="button" onClick={() => openSession(session)}>Conciliar e fechar</button>}</span>
       </article>;
     })}</div>}

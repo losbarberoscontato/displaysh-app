@@ -83,6 +83,10 @@ function requireData<T>(
   return result.data as T;
 }
 
+function firstNameOfDisplayName(value: string | null | undefined) {
+  return value?.trim().split(/\s+/)[0] || "Usuário";
+}
+
 export async function loadCustomersData() {
   const { context, supabase, organizationId } = await managerClient();
   const [
@@ -906,6 +910,7 @@ export async function loadFinanceData() {
     barberCashSessions,
     barberCashReceipts,
     barberCashMovements,
+    barberCashReconciliations,
   ] = await Promise.all([
     supabase
       .from("appointment_financial_summary")
@@ -1011,6 +1016,11 @@ export async function loadFinanceData() {
       .eq("organization_id", organizationId)
       .order("created_at", { ascending: false })
       .limit(MANAGER_ROW_LIMIT),
+    supabase.from("barber_cash_reconciliations")
+      .select("id,cash_session_id")
+      .eq("organization_id", organizationId)
+      .order("reconciled_at", { ascending: false })
+      .limit(MANAGER_ROW_LIMIT),
   ]);
   const timezone =
     (
@@ -1018,6 +1028,9 @@ export async function loadFinanceData() {
         timezone?: string;
       } | null
     )?.timezone ?? DEFAULT_FINANCIAL_TIMEZONE;
+  const reconciliationIdBySessionId = new Map(
+    (barberCashReconciliations.error ? [] : requireData(barberCashReconciliations, "Conciliações dos caixas") as Array<{ id: number; cash_session_id: string }>).map((item) => [item.cash_session_id, item.id]),
+  );
   return {
     organizationId,
     timezone,
@@ -1079,7 +1092,7 @@ export async function loadFinanceData() {
           reconciled_cents: number | null;
           variance_cents: number | null;
           variance_reason: string | null;
-        }>),
+        }>).map((session) => ({ ...session, reconciliation_id: reconciliationIdBySessionId.get(session.id) ?? null })),
     barberCashReceipts: barberCashReceipts.error
       ? []
       : (requireData(barberCashReceipts, "Recebimentos dos caixas") as BarberCashReceiptRecord[]),
@@ -1121,6 +1134,8 @@ export async function loadCashData() {
     barberCashSessions,
     barberCashReceipts,
     barberCashMovements,
+    barberCashReconciliations,
+    managerProfile,
   ] = await Promise.all([
     supabase
       .from("financial_accounts")
@@ -1186,7 +1201,7 @@ export async function loadCashData() {
     supabase
       .from("financial_settlements")
       .select(
-        "id,entry_id,financial_account_id,kind,source_settlement_id,amount_cents,settled_on,payment_method,reference",
+        "id,entry_id,financial_account_id,created_by,kind,source_settlement_id,amount_cents,settled_on,payment_method,reference",
       )
       .eq("organization_id", organizationId)
       .order("settled_on", { ascending: false })
@@ -1202,7 +1217,7 @@ export async function loadCashData() {
     supabase
       .from("commission_payout_settlements")
       .select(
-        "id,organization_id,payout_id,financial_account_id,amount_cents,paid_on,document_number,tags,payment_method,reference",
+        "id,organization_id,payout_id,financial_account_id,amount_cents,paid_on,document_number,tags,payment_method,reference,created_by",
       )
       .eq("organization_id", organizationId)
       .order("paid_on", { ascending: false })
@@ -1210,7 +1225,7 @@ export async function loadCashData() {
     supabase
       .from("commission_payout_settlement_reversals")
       .select(
-        "id,organization_id,settlement_id,amount_cents,reversed_on,reason",
+        "id,organization_id,settlement_id,amount_cents,reversed_on,reason,created_by",
       )
       .eq("organization_id", organizationId)
       .order("reversed_on", { ascending: false })
@@ -1246,7 +1261,7 @@ export async function loadCashData() {
       .limit(MANAGER_ROW_LIMIT),
     supabase
       .from("barbers")
-      .select("id,display_name")
+      .select("id,display_name,auth_user_id")
       .eq("organization_id", organizationId)
       .limit(MANAGER_ROW_LIMIT),
     supabase
@@ -1262,15 +1277,24 @@ export async function loadCashData() {
       .order("business_date", { ascending: false })
       .limit(MANAGER_ROW_LIMIT),
     supabase.from("barber_cash_receipts")
-      .select("id,cash_session_id,appointment_id,financial_account_id,amount_cents,payment_method,status,created_at")
+      .select("id,cash_session_id,appointment_id,payment_transaction_id,financial_account_id,amount_cents,payment_method,status,created_at,created_by")
       .eq("organization_id", organizationId)
       .order("created_at", { ascending: false })
       .limit(MANAGER_ROW_LIMIT),
     supabase.from("barber_cash_movements")
-      .select("id,organization_id,cash_session_id,barber_id,kind,description,issue_date,due_date,amount_cents,financial_account_id,counterparty_name_snapshot,status,created_at")
+      .select("id,organization_id,cash_session_id,barber_id,kind,description,issue_date,due_date,amount_cents,financial_account_id,counterparty_name_snapshot,status,created_at,financial_entry_id,created_by")
       .eq("organization_id", organizationId)
       .order("created_at", { ascending: false })
       .limit(MANAGER_ROW_LIMIT),
+    supabase.from("barber_cash_reconciliations")
+      .select("id,cash_session_id")
+      .eq("organization_id", organizationId)
+      .order("reconciled_at", { ascending: false })
+      .limit(MANAGER_ROW_LIMIT),
+    supabase.from("profiles")
+      .select("id,display_name")
+      .eq("id", context.userId)
+      .maybeSingle(),
   ]);
   const timezone =
     (
@@ -1282,6 +1306,22 @@ export async function loadCashData() {
     appointmentActivity,
     "Recebimentos de agendamento",
   ) as AppointmentCashActivityRecord[];
+  const cashReceiptRows = (requireData(barberCashReceipts, "Recebimentos dos caixas") as BarberCashReceiptRecord[]);
+  const cashMovementRows = (requireData(barberCashMovements, "Movimentações dos caixas") as BarberCashMovementRecord[]);
+  const cashReconciliationRows = requireData(barberCashReconciliations, "Conciliações dos caixas") as Array<{ id: number; cash_session_id: string }>;
+  const reconciliationIdBySessionId = new Map(cashReconciliationRows.map((item) => [item.cash_session_id, item.id]));
+  const receiptByPaymentTransactionId = new Map(cashReceiptRows.filter((item) => item.payment_transaction_id).map((item) => [item.payment_transaction_id!, item]));
+  const barberRows = requireData(barbers, "Profissionais financeiros") as Array<{ id: string; display_name: string; auth_user_id: string | null }>;
+  const cashActorNames: Record<string, string> = {};
+  const profileName = (managerProfile.data as { display_name?: string | null } | null)?.display_name;
+  if (profileName) cashActorNames[context.userId] = firstNameOfDisplayName(profileName);
+  barberRows.forEach((barber) => {
+    if (barber.auth_user_id) cashActorNames[barber.auth_user_id] = firstNameOfDisplayName(barber.display_name);
+  });
+  const cashMovementsWithReconciliation = cashMovementRows.map((movement) => ({
+    ...movement,
+    reconciliation_id: reconciliationIdBySessionId.get(movement.cash_session_id) ?? null,
+  }));
   const commissionSettlementRows = requireData(
     commissionSettlements,
     "Pagamentos de comissão",
@@ -1296,6 +1336,7 @@ export async function loadCashData() {
     tags: string | null;
     payment_method: string;
     reference: string | null;
+    created_by: string | null;
   }>;
   const commissionSettlementReversalRows = requireData(
     commissionSettlementReversals,
@@ -1307,6 +1348,7 @@ export async function loadCashData() {
     amount_cents: number;
     reversed_on: string;
     reason: string;
+    created_by: string | null;
   }>;
   const commissionPayoutRows = requireData(
     commissionPayouts,
@@ -1464,6 +1506,7 @@ export async function loadCashData() {
         : undefined;
       return {
         ...item,
+        created_by: receiptByPaymentTransactionId.get(item.payment_transaction_id)?.created_by ?? null,
         display_description: `${services} · Profissional: ${barber ?? "Não informado"}`,
         financial_status:
           statusByAppointment.get(item.appointment_id) ?? "UNPAID",
@@ -1492,13 +1535,10 @@ export async function loadCashData() {
           variance_cents: number | null;
           variance_reason: string | null;
         }>),
-    barberCashReceipts: barberCashReceipts.error
-      ? []
-      : (requireData(barberCashReceipts, "Recebimentos dos caixas") as BarberCashReceiptRecord[]),
-    barberCashMovements: barberCashMovements.error
-      ? []
-      : (requireData(barberCashMovements, "Movimentações dos caixas") as BarberCashMovementRecord[]),
+    barberCashReceipts: cashReceiptRows,
+    barberCashMovements: cashMovementsWithReconciliation,
     barberNames: Object.fromEntries(barberById),
+    cashActorNames,
   };
 }
 
@@ -2169,6 +2209,7 @@ export async function loadDashboardData() {
     barberCashMovements,
     financialAccounts,
     cashBarbers,
+    barberCashReconciliations,
   ] = await Promise.all([
     supabase
       .from("organizations")
@@ -2252,6 +2293,12 @@ export async function loadDashboardData() {
       .select("id,display_name")
       .eq("organization_id", organizationId)
       .order("display_name"),
+    supabase
+      .from("barber_cash_reconciliations")
+      .select("id,cash_session_id")
+      .eq("organization_id", organizationId)
+      .order("reconciled_at", { ascending: false })
+      .limit(MANAGER_ROW_LIMIT),
   ]);
   const organizationData = requireData(
     organization,
@@ -2291,6 +2338,9 @@ export async function loadDashboardData() {
         }).format(new Date(entry.earned_at)) === todayKey,
     )
     .reduce((total, entry) => total + entry.amount_cents, 0);
+  const reconciliationIdBySessionId = new Map(
+    (barberCashReconciliations.error ? [] : requireData(barberCashReconciliations, "Conciliações dos caixas") as Array<{ id: number; cash_session_id: string }>).map((item) => [item.cash_session_id, item.id]),
+  );
   return {
     organizationId,
     billingStatus: context.billingStatus,
@@ -2331,7 +2381,7 @@ export async function loadDashboardData() {
           reconciled_cents: number | null;
           variance_cents: number | null;
           variance_reason: string | null;
-        }>),
+        }>).map((session) => ({ ...session, reconciliation_id: reconciliationIdBySessionId.get(session.id) ?? null })),
     barberCashReceipts: barberCashReceipts.error
       ? []
       : (requireData(barberCashReceipts, "Recebimentos dos caixas") as BarberCashReceiptRecord[]),
