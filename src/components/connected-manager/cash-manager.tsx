@@ -15,6 +15,7 @@ import type {
   AppointmentCashActivityRecord,
   AppointmentReceivableRecord,
   BarberCashReceiptRecord,
+  BarberCashMovementRecord,
   ChartAccountRecord,
   CostCenterRecord,
   CustomerRecord,
@@ -78,6 +79,7 @@ export type CashManagerProps = {
   appointmentReceivables?: AppointmentReceivableRecord[];
   barberCashSessions?: BarberCashSession[];
   barberCashReceipts?: BarberCashReceiptRecord[];
+  barberCashMovements?: BarberCashMovementRecord[];
   barberNames?: Record<string, string>;
   demoMode?: boolean;
 };
@@ -388,7 +390,7 @@ export function CashManager(props: CashManagerProps) {
       <Panel title="Próximo passo" description="Controle despesas, recebimentos e contas bancárias sem duplicar pagamentos de agendamento.">
         <Link className={styles.button} href="/gestor/financeiro/caixa">Abrir Caixa <ChevronRight size={16} /></Link>
       </Panel>
-      <Panel title="Caixas dos profissionais" description="Concilie o caixa diário individual antes de confirmar os recebimentos nas contas financeiras."><BarberCashSessionReconciliation sessions={props.barberCashSessions ?? []} receipts={props.barberCashReceipts ?? []} financialAccounts={props.accounts} barberNames={props.barberNames ?? {}} demoMode={props.demoMode} setMessage={setMessage} onSaved={() => router.refresh()} /></Panel>
+      <Panel title="Caixas dos profissionais" description="Concilie receitas e despesas do período individual antes de confirmar os movimentos nas contas financeiras."><BarberCashSessionReconciliation sessions={props.barberCashSessions ?? []} receipts={props.barberCashReceipts ?? []} movements={props.barberCashMovements ?? []} financialAccounts={props.accounts} barberNames={props.barberNames ?? {}} demoMode={props.demoMode} setMessage={setMessage} onSaved={() => router.refresh()} /></Panel>
     </>}
     {(props.section === "cash" || props.section === "payables" || props.section === "receivables") && <>
       <CashStats balance={balance} dailyMovement={props.section === "cash" ? periodMovement : dailyMovement} outgoing={props.section === "cash" ? periodOutflow : manualExpense} incoming={props.section === "cash" ? periodInflow : 0} openReceivable={openReceivable} openPayable={openPayable} payables={props.section === "payables" ? { inPeriod: payablesInPeriod, nextMonth: payablesNextMonth, nextSixMonths: payablesNextSixMonths } : undefined} receivables={props.section === "receivables" ? { inPeriod: receivablesInPeriod, nextMonth: receivablesNextMonth, nextSixMonths: receivablesNextSixMonths } : undefined} receivablesLabel={startDate || endDate ? "no período" : "em aberto"} showOpen={props.section !== "cash"} />

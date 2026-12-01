@@ -39,6 +39,7 @@ import type {
   CostCenterRecord,
   AppointmentCashActivityRecord,
   BarberCashReceiptRecord,
+  BarberCashMovementRecord,
   AppointmentReceivableRecord,
   PaymentAccountMappingRecord,
   FinancialBudgetVersionRecord,
@@ -904,6 +905,7 @@ export async function loadFinanceData() {
     organization,
     barberCashSessions,
     barberCashReceipts,
+    barberCashMovements,
   ] = await Promise.all([
     supabase
       .from("appointment_financial_summary")
@@ -1004,6 +1006,11 @@ export async function loadFinanceData() {
       .eq("organization_id", organizationId)
       .order("created_at", { ascending: false })
       .limit(MANAGER_ROW_LIMIT),
+    supabase.from("barber_cash_movements")
+      .select("id,organization_id,cash_session_id,barber_id,kind,description,issue_date,due_date,amount_cents,financial_account_id,counterparty_name_snapshot,status,created_at")
+      .eq("organization_id", organizationId)
+      .order("created_at", { ascending: false })
+      .limit(MANAGER_ROW_LIMIT),
   ]);
   const timezone =
     (
@@ -1076,6 +1083,9 @@ export async function loadFinanceData() {
     barberCashReceipts: barberCashReceipts.error
       ? []
       : (requireData(barberCashReceipts, "Recebimentos dos caixas") as BarberCashReceiptRecord[]),
+    barberCashMovements: barberCashMovements.error
+      ? []
+      : (requireData(barberCashMovements, "Movimentações dos caixas") as BarberCashMovementRecord[]),
     barberNames: Object.fromEntries(
       (requireData(barbers, "Equipe") as BarberRecord[]).map((barber) => [
         barber.id,
@@ -1110,6 +1120,7 @@ export async function loadCashData() {
     organization,
     barberCashSessions,
     barberCashReceipts,
+    barberCashMovements,
   ] = await Promise.all([
     supabase
       .from("financial_accounts")
@@ -1252,6 +1263,11 @@ export async function loadCashData() {
       .limit(MANAGER_ROW_LIMIT),
     supabase.from("barber_cash_receipts")
       .select("id,cash_session_id,appointment_id,financial_account_id,amount_cents,payment_method,status,created_at")
+      .eq("organization_id", organizationId)
+      .order("created_at", { ascending: false })
+      .limit(MANAGER_ROW_LIMIT),
+    supabase.from("barber_cash_movements")
+      .select("id,organization_id,cash_session_id,barber_id,kind,description,issue_date,due_date,amount_cents,financial_account_id,counterparty_name_snapshot,status,created_at")
       .eq("organization_id", organizationId)
       .order("created_at", { ascending: false })
       .limit(MANAGER_ROW_LIMIT),
@@ -1479,6 +1495,9 @@ export async function loadCashData() {
     barberCashReceipts: barberCashReceipts.error
       ? []
       : (requireData(barberCashReceipts, "Recebimentos dos caixas") as BarberCashReceiptRecord[]),
+    barberCashMovements: barberCashMovements.error
+      ? []
+      : (requireData(barberCashMovements, "Movimentações dos caixas") as BarberCashMovementRecord[]),
     barberNames: Object.fromEntries(barberById),
   };
 }

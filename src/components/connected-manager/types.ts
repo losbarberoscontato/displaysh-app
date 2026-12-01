@@ -596,6 +596,22 @@ export interface BarberCashReceiptRecord {
   created_at: string;
 }
 
+export interface BarberCashMovementRecord {
+  id: string;
+  organization_id: string;
+  cash_session_id: string;
+  barber_id: string;
+  kind: "REVENUE" | "EXPENSE";
+  description: string;
+  issue_date: string;
+  due_date: string;
+  amount_cents: number;
+  financial_account_id: string;
+  counterparty_name_snapshot: string | null;
+  status: "PENDING_RECONCILIATION" | "RECONCILED" | "REVERSED";
+  created_at: string;
+}
+
 export interface BarberCashClosureReportRecord {
   id: number;
   cash_session_id: string;

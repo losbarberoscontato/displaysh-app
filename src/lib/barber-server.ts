@@ -7,7 +7,12 @@ import type {
   BarberAppointment,
   BarberAppointmentItem,
   BarberCashReceipt,
+  BarberCashMovement,
   BarberCashSession,
+  BarberCashChartAccount,
+  BarberCashCostCenter,
+  BarberCashTag,
+  BarberCashSupplier,
   BarberCustomer,
   BarberEnvironment,
   BarberFinancialAccount,
@@ -177,16 +182,23 @@ export async function loadBarberCash(slug?: string | null) {
   const context = await getBarberAppContext(slug);
   const supabase = await getSupabaseServerClient();
   if (!context || !context.cash_access_enabled || !supabase) return null;
-  const [sessions, receipts, accounts, appointments, financial, closures] = await Promise.all([
-    supabase.from("barber_cash_sessions").select("id,business_date,status,expected_cents,reconciled_cents,variance_cents,reconciled_at,reconciled_by_name").eq("organization_id", context.organization_id).eq("barber_id", context.barber_id).order("business_date", { ascending: false }).limit(90),
-    supabase.from("barber_cash_receipts").select("id,cash_session_id,appointment_id,financial_account_id,amount_cents,payment_method,status,created_at").eq("organization_id", context.organization_id).eq("received_by_barber_id", context.barber_id).order("created_at", { ascending: false }).limit(500),
+  const [sessions, receipts, accounts, appointments, financial, closures, movements, activeCustomers, chartAccounts, costCenters, tags, suppliers] = await Promise.all([
+    supabase.from("barber_cash_sessions").select("id,business_date,opened_at,status,expected_cents,reconciled_cents,variance_cents,reconciled_at,reconciled_by_name").eq("organization_id", context.organization_id).eq("barber_id", context.barber_id).order("business_date", { ascending: false }).limit(90),
+    supabase.from("barber_cash_receipts").select("id,cash_session_id,appointment_id,payment_transaction_id,financial_account_id,amount_cents,payment_method,notes,status,created_at").eq("organization_id", context.organization_id).eq("received_by_barber_id", context.barber_id).order("created_at", { ascending: false }).limit(500),
     supabase.from("financial_accounts").select("id,name,kind").eq("organization_id", context.organization_id).eq("active", true).order("name"),
     supabase.from("appointments").select("id,customer_id,barber_id,status,service_period,total_cents_snapshot,payment_mode,notes").eq("organization_id", context.organization_id).eq("status", "COMPLETED").order("service_period", { ascending: false }).limit(250),
     supabase.from("appointment_financial_summary").select("appointment_id,outstanding_cents").eq("organization_id", context.organization_id).limit(500),
     supabase.from("barber_cash_reconciliations").select("id,cash_session_id").eq("organization_id", context.organization_id).order("reconciled_at", { ascending: false }).limit(90),
+    supabase.from("barber_cash_movements").select("id,cash_session_id,kind,description,issue_date,due_date,amount_cents,chart_account_id,financial_account_id,cost_center_id,counterparty_kind,customer_id,supplier_id,counterparty_name_snapshot,document_number,payment_method,reference,status,financial_entry_id,created_at").eq("organization_id", context.organization_id).eq("barber_id", context.barber_id).order("created_at", { ascending: false }).limit(500),
+    supabase.from("customers").select("id,full_name,phone_e164,active").eq("organization_id", context.organization_id).eq("active", true).order("full_name").limit(1000),
+    supabase.from("chart_of_accounts").select("id,code,name,kind,active").eq("organization_id", context.organization_id).eq("active", true).order("code"),
+    supabase.from("cost_centers").select("id,name,active").eq("organization_id", context.organization_id).eq("active", true).order("name"),
+    supabase.from("financial_tags").select("id,name,color,active").eq("organization_id", context.organization_id).eq("active", true).order("name"),
+    supabase.from("suppliers").select("id,name,active").eq("organization_id", context.organization_id).eq("active", true).order("name").limit(1000),
   ]);
   const activeAccountRows = rows(accounts.data as BarberFinancialAccount[]);
   const receiptRowsRaw = rows(receipts.data as Array<Omit<BarberCashReceipt, "customer_name" | "financial_account_name">>);
+  const movementRowsRaw = rows(movements.data as Array<Omit<BarberCashMovement, "financial_account_name" | "tag_ids">>);
   const appointmentRows = rows(appointments.data as BarberAppointment[]);
   const receiptAppointmentIds = [...new Set(receiptRowsRaw.map((receipt) => receipt.appointment_id))];
   const missingAppointmentIds = receiptAppointmentIds.filter((id) => !appointmentRows.some((appointment) => appointment.id === id));
@@ -194,32 +206,48 @@ export async function loadBarberCash(slug?: string | null) {
     ? await supabase.from("appointments").select("id,customer_id,barber_id,status,service_period,total_cents_snapshot,payment_mode,notes").eq("organization_id", context.organization_id).in("id", missingAppointmentIds)
     : { data: [] };
   const allAppointmentRows = [...appointmentRows, ...rows(receiptAppointmentsResult.data as BarberAppointment[])];
-  const receiptAccountIds = [...new Set(receiptRowsRaw.map((receipt) => receipt.financial_account_id))];
-  const historicalAccountsResult = receiptAccountIds.length > 0
-    ? await supabase.from("financial_accounts").select("id,name,kind").eq("organization_id", context.organization_id).in("id", receiptAccountIds)
+  const historicalAccountIds = [...new Set([...receiptRowsRaw.map((receipt) => receipt.financial_account_id), ...movementRowsRaw.map((movement) => movement.financial_account_id)])];
+  const historicalAccountsResult = historicalAccountIds.length > 0
+    ? await supabase.from("financial_accounts").select("id,name,kind").eq("organization_id", context.organization_id).in("id", historicalAccountIds)
     : { data: [] };
   const knownAccounts = [...activeAccountRows, ...rows(historicalAccountsResult.data as BarberFinancialAccount[])].filter((account, index, list) => list.findIndex((item) => item.id === account.id) === index);
   const accountById = new Map(knownAccounts.map((account) => [account.id, account]));
-  for (const accountId of receiptAccountIds) {
+  for (const accountId of historicalAccountIds) {
     if (!accountById.has(accountId)) accountById.set(accountId, { id: accountId, name: "Conta financeira histórica", kind: "BANK" });
   }
-  const customerIds = [...new Set(allAppointmentRows.map((appointment) => appointment.customer_id))];
-  const customersResult = customerIds.length > 0
-    ? await supabase.from("customers").select("id,full_name,phone_e164").eq("organization_id", context.organization_id).in("id", customerIds)
+  const customerIds = [...new Set([...allAppointmentRows.map((appointment) => appointment.customer_id), ...movementRowsRaw.map((movement) => movement.customer_id).filter((id): id is string => Boolean(id))])];
+  const historicalCustomersResult = customerIds.length > 0
+    ? await supabase.from("customers").select("id,full_name,phone_e164,active").eq("organization_id", context.organization_id).in("id", customerIds)
     : { data: [] };
-  const customerRows = rows(customersResult.data as BarberCustomer[]);
+  const customerRows = [...rows(activeCustomers.data as BarberCustomer[]), ...rows(historicalCustomersResult.data as BarberCustomer[])].filter((customer, index, list) => list.findIndex((item) => item.id === customer.id) === index);
+  const supplierIds = [...new Set(movementRowsRaw.map((movement) => movement.supplier_id).filter((id): id is string => Boolean(id)))];
+  const historicalSuppliersResult = supplierIds.length > 0
+    ? await supabase.from("suppliers").select("id,name,active").eq("organization_id", context.organization_id).in("id", supplierIds)
+    : { data: [] };
+  const supplierRows = [...rows(suppliers.data as BarberCashSupplier[]), ...rows(historicalSuppliersResult.data as BarberCashSupplier[])].filter((supplier, index, list) => list.findIndex((item) => item.id === supplier.id) === index);
+  const movementIds = movementRowsRaw.map((movement) => movement.id);
+  const movementTagsResult = movementIds.length > 0
+    ? await supabase.from("barber_cash_movement_tags").select("movement_id,tag_id").eq("organization_id", context.organization_id).in("movement_id", movementIds)
+    : { data: [] };
+  const tagIdsByMovement = new Map<string, string[]>();
+  for (const link of rows(movementTagsResult.data as Array<{ movement_id: string; tag_id: string }>)) tagIdsByMovement.set(link.movement_id, [...(tagIdsByMovement.get(link.movement_id) ?? []), link.tag_id]);
   const customerById = new Map(customerRows.map((item) => [item.id, item.full_name]));
   const appointmentById = new Map(allAppointmentRows.map((item) => [item.id, item]));
   const receiptRows = receiptRowsRaw.map((receipt) => ({
     ...receipt,
+    customer_id: appointmentById.get(receipt.appointment_id)?.customer_id ?? "",
     customer_name: customerById.get(appointmentById.get(receipt.appointment_id)?.customer_id ?? "") ?? "Cliente",
     financial_account_name: accountById.get(receipt.financial_account_id)?.name ?? "Conta financeira",
+    reference: receipt.notes,
   }));
+  const movementRows: BarberCashMovement[] = movementRowsRaw.map((movement) => ({ ...movement, tag_ids: tagIdsByMovement.get(movement.id) ?? [], financial_account_name: accountById.get(movement.financial_account_id)?.name ?? "Conta financeira" }));
   const openSessionIds = new Set(rows(sessions.data as BarberCashSession[]).filter((session) => session.status === "OPEN").map((session) => session.id));
   const currentReceiptRows = receiptRows.filter((receipt) => receipt.status === "PENDING_RECONCILIATION" && openSessionIds.has(receipt.cash_session_id));
-  const accountBalances: BarberAccountBalance[] = [...accountById.values()].map((account) => ({
+  const currentMovementRows = movementRows.filter((movement) => movement.status === "PENDING_RECONCILIATION" && openSessionIds.has(movement.cash_session_id));
+  const accountBalances: BarberAccountBalance[] = activeAccountRows.map((account) => ({
     ...account,
-    balance_cents: currentReceiptRows.filter((receipt) => receipt.financial_account_id === account.id).reduce((sum, receipt) => sum + receipt.amount_cents, 0),
+    balance_cents: currentReceiptRows.filter((receipt) => receipt.financial_account_id === account.id).reduce((sum, receipt) => sum + receipt.amount_cents, 0)
+      + currentMovementRows.filter((movement) => movement.financial_account_id === account.id).reduce((sum, movement) => sum + (movement.kind === "REVENUE" ? movement.amount_cents : -movement.amount_cents), 0),
   }));
   const closureBySession = new Map(rows(closures.data as Array<{ id: number; cash_session_id: string }>).map((closure) => [closure.cash_session_id, closure.id]));
   const sessionRows = rows(sessions.data as BarberCashSession[]).map((session) => ({
@@ -230,7 +258,12 @@ export async function loadBarberCash(slug?: string | null) {
     context,
     sessions: sessionRows,
     receipts: receiptRows,
+    movements: movementRows,
     accounts: activeAccountRows,
+    chartAccounts: rows(chartAccounts.data as BarberCashChartAccount[]),
+    costCenters: rows(costCenters.data as BarberCashCostCenter[]),
+    tags: rows(tags.data as BarberCashTag[]),
+    suppliers: supplierRows,
     accountBalances,
     appointments: allAppointmentRows,
     customers: customerRows,
