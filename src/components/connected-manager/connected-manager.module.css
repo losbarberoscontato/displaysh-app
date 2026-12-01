@@ -175,6 +175,9 @@
 .reconciliationTotals strong { color: #24342d; font-size: 1.1rem; }
 .reconciliationBalanced { color: #347542 !important; }
 .reconciliationDivergence { color: #a13f31 !important; }
+.reconciliationModal { width: min(100%, 1100px); }
+.reconciliationModal .cashTable, .reconciliationModal .reconciliationTable, .reconciliationModal .reconciliationTotals { min-width: 0; }
+.reconciliationModal .cashHeader > *, .reconciliationModal .cashRow > * { min-width: 0; overflow-wrap: anywhere; }
 .row { display: grid; grid-template-columns: minmax(150px, 1.4fr) repeat(3, minmax(90px, 1fr)) auto; gap: .8rem; align-items: center; padding: .8rem; border: 1px solid #edf0eb; border-radius: 13px; }
 .subscriptionPlanRow { grid-template-columns: minmax(12rem, 1.5fr) minmax(5.5rem, .65fr) minmax(6rem, .7fr) minmax(8rem, .9fr) minmax(18rem, auto); }
 .subscriptionPlanActions { justify-content: flex-start; align-items: center; }
@@ -1090,6 +1093,11 @@ button.commissionRow:hover { border-color: #9ab297; background: #f8faf7; }
   .appointmentValue { display: none; }
   .engagementFinanceHeader, .engagementFinanceRow { min-width: 860px; width: max-content; }
   .engagementSessionsHeader, .engagementSessionsRow { min-width: 760px; width: max-content; }
+}
+@media (min-width: 681px) and (max-width: 1180px) {
+  .reconciliationModal .cashHeader, .reconciliationModal .cashRow { --cash-columns: minmax(130px, 1.3fr) minmax(80px, .65fr) minmax(80px, .7fr) minmax(105px, .9fr) minmax(110px, .9fr) minmax(125px, 1.1fr); gap: .45rem; }
+  .reconciliationModal .cashRow { padding: .65rem; }
+  .reconciliationModal .cashHeader { font-size: .68rem; }
 }
 @media (max-width: 680px) {
   .customerToolbar { flex-wrap: wrap; align-items: stretch; }

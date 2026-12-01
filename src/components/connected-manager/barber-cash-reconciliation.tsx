@@ -109,7 +109,7 @@ export function BarberCashSessionReconciliation({ sessions, receipts = [], movem
         <span className={styles.rowActions}>{!reconciled && <button className={`${styles.button} ${styles.buttonSmall}`} type="button" onClick={() => openSession(session)}>Conciliar e fechar</button>}</span>
       </article>;
     })}</div>}
-    {selected && <div className="modal-layer" role="presentation"><button type="button" className="modal-layer__backdrop" aria-label="Fechar conciliação" onClick={closeSession} /><form className="form-modal" role="dialog" aria-modal="true" aria-label={`Conciliar caixa de ${barberNames[selected.barber_id] ?? "profissional"}`} onSubmit={reconcile}>
+    {selected && <div className="modal-layer" role="presentation"><button type="button" className="modal-layer__backdrop" aria-label="Fechar conciliação" onClick={closeSession} /><form className={`form-modal ${styles.reconciliationModal}`} role="dialog" aria-modal="true" aria-label={`Conciliar caixa de ${barberNames[selected.barber_id] ?? "profissional"}`} onSubmit={reconcile}>
       <div className="form-modal__head"><span><small>Período desde {formatBusinessDate(selected.business_date)}</small><strong>Conciliar e fechar</strong></span><button type="button" className="icon-button" onClick={closeSession} aria-label="Fechar"><X size={18} aria-hidden="true" /></button></div>
       <div className="form-modal__body">
         <p>Profissional: <strong>{barberNames[selected.barber_id] ?? "Profissional"}</strong></p>
