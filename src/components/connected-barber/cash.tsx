@@ -198,8 +198,8 @@ export function BarberCash({ context, sessions, receipts, movements, accounts, a
       {accountBalances.length === 0 ? <div className={managerStyles.formWide}><EmptyState title="Nenhuma conta liberada">Peça ao gestor para liberar contas financeiras para lançamentos do seu caixa.</EmptyState></div> : accountBalances.map((account) => <article className={managerStyles.accountBalance} key={account.id}><span>{account.name}</span><strong>{money.format(account.balance_cents / 100)}</strong><small>{account.kind === "CASH" ? "Caixa físico" : "Conta bancária"}</small></article>)}
     </section>}
 
-    {activeView === "cash" && <section className={`${managerStyles.panel} ${styles.cashPanel}`}>
-      <div className={styles.cashPanelHeader}><div><h2>Movimentações do período</h2><p>{openSession ? `Aberto desde ${dateLabel(openSession.business_date, context.timezone)} · receitas e despesas até o próximo fechamento` : "O caixa abre no primeiro lançamento do profissional."}</p></div></div>
+    {activeView === "cash" && <section className={styles.cashPanel} aria-label="Movimentações do caixa">
+      <p className={styles.cashReference}>Ref.: {openSession ? dateLabel(openSession.business_date, context.timezone) : "—"}</p>
       {cashRows.length === 0 ? <EmptyState title="Sem movimentações">Crie um lançamento para iniciar o seu caixa.</EmptyState> : <MovementTable rows={cashRows} timezone={context.timezone} onEdit={(row) => row.source === "manual" ? setEditingMovement(row.movement ?? null) : setEditingReceipt(row.receipt ?? null)} onReverse={(row) => setPendingReverse(row.source === "manual" ? { movement: row.movement } : { receipt: row.receipt })} />}
     </section>}
 
@@ -253,18 +253,18 @@ function cashRowsForSession(sessionId: string, receipts: BarberCashReceipt[], mo
 }
 
 function MovementTable({ rows, timezone, onEdit, onReverse }: { rows: CashRow[]; timezone: string; onEdit?: (row: CashRow) => void; onReverse?: (row: CashRow) => void }) {
-  return <div className={styles.cashMovementsTableWrap} role="region" aria-label="Tabela de movimentações. Deslize horizontalmente para ver todas as colunas." tabIndex={0}>
+  return <div className={styles.cashMovementsTableWrap} role="region" aria-label="Tabela de movimentações do caixa">
     <table className={styles.cashMovementsTable}>
       <caption className={styles.cashTableCaption}>Receitas e despesas do caixa individual</caption>
-      <thead><tr><th>Cliente/Fornecedor</th><th>Data</th><th>Data Com.</th><th>Valor</th><th>Conta</th><th>Ações</th></tr></thead>
+      <thead><tr><th>Cliente/Fornecedor</th><th>Data Com.</th><th>Valor</th><th>Conta</th><th>Ações</th></tr></thead>
       <tbody>{rows.map((row) => <tr key={`${row.source}-${row.id}`}>
         <td><strong>{row.counterparty}</strong><small>{row.description}</small></td>
-        <td>{dateLabel(row.date, timezone)}</td><td>{dateLabel(row.competenceDate, timezone)}</td>
+        <td>{dateLabel(row.competenceDate, timezone)}</td>
         <td className={row.amountCents < 0 ? styles.cashExpense : styles.cashRevenue}>{money.format(row.amountCents / 100)}</td>
         <td>{row.accountName}</td>
         <td>{onEdit && onReverse && row.status === "PENDING_RECONCILIATION" ? <span className={styles.cashRowActions}>
-          <button type="button" className={`${managerStyles.button} ${managerStyles.buttonSoft} ${managerStyles.buttonSmall}`} onClick={() => onEdit(row)}><Pencil size={14} /> Editar</button>
-          <button type="button" className={`${managerStyles.button} ${managerStyles.buttonDanger} ${managerStyles.buttonSmall}`} onClick={() => onReverse(row)}><Undo2 size={14} /> Estornar</button>
+          <button type="button" className={`${managerStyles.button} ${managerStyles.buttonSoft} ${managerStyles.buttonSmall} ${styles.cashIconButton}`} onClick={() => onEdit(row)} aria-label={`Editar lançamento de ${row.counterparty}`} title="Editar"><Pencil size={15} /></button>
+          <button type="button" className={`${managerStyles.button} ${managerStyles.buttonDanger} ${managerStyles.buttonSmall} ${styles.cashIconButton}`} onClick={() => onReverse(row)} aria-label={`Estornar lançamento de ${row.counterparty}`} title="Estornar"><Undo2 size={15} /></button>
         </span> : <span className={styles.cashStatus}>{row.status === "RECONCILED" ? "Conciliado" : row.status === "REVERSED" ? "Estornado" : "—"}</span>}</td>
       </tr>)}</tbody>
     </table>
