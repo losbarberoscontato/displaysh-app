@@ -41,6 +41,7 @@ export interface AdminControlPlaneData {
   modules?: AdminModule[];
   modulePrices?: AdminModulePrice[];
   kanbanPrices?: AdminKanbanPrice[];
+  contractsPrices?: AdminKanbanPrice[];
 }
 
 export interface AdminModule { key: string; name: string; description: string; active: boolean; }

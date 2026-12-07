@@ -1,0 +1,48 @@
+.page { padding: 28px; display: grid; gap: 18px; color: #26302c; }
+.page h1 { font-family: Georgia, serif; font-size: clamp(2rem, 3vw, 3rem); margin: 0; }
+.page p { margin: 0; line-height: 1.5; }
+.topbar, .toolbar, .editorTop, .actions, .itemButtons, .addRow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.topbar { gap: 24px; }
+.back { display: inline-flex; align-items: center; gap: 6px; color: inherit; }
+.toolbar { justify-content: space-between; background: #fff; padding: 16px; border-radius: 16px; border: 1px solid #deded8; }
+.toolbar label, .editorName label, .settings label { display: grid; gap: 7px; font-weight: 600; }
+.page button, .page select, .page input, .page textarea { font: inherit; }
+.page button, .primary { border: 1px solid #d8d5dc; background: #fff; color: #281839; padding: 9px 12px; border-radius: 9px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+.page button:disabled { opacity: .5; cursor: not-allowed; }
+.page button:hover:not(:disabled) { border-color: #281839; }
+.page .primary { background: #281839; color: #fff; border-color: #281839; }
+.selected { background: #e4ece7 !important; color: #174b35 !important; }
+.page select, .page input, .page textarea { padding: 10px; border: 1px solid #d8d5dc; border-radius: 8px; background: #fff; min-width: 0; }
+.list { display: grid; gap: 10px; }
+.template { display: flex; justify-content: space-between; align-items: center; gap: 15px; background: #fff; border: 1px solid #deded8; border-radius: 14px; padding: 16px; }
+.template > div:first-child { display: grid; gap: 5px; }
+.template small { color: #66726a; }
+.message { color: #275e43; background: #e7f4e9; border-radius: 9px; padding: 10px 14px; }
+.editorTop { position: sticky; top: 0; z-index: 3; background: #f8f7f5; padding: 12px 0; }
+.editorName { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
+.editorGrid { display: grid; grid-template-columns: minmax(0, 1fr) 235px; gap: 18px; align-items: start; }
+.items { min-width: 0; display: grid; border: 1px solid #d8d5dc; border-radius: 12px; background: white; overflow: hidden; }
+.itemHeading, .item { display: grid; grid-template-columns: 220px minmax(0,1fr); gap: 12px; padding: 12px; border-bottom: 1px solid #e5e3e6; }
+.itemHeading { font-weight: 700; background: #f2f3ef; }
+.itemControls { display: grid; align-content: start; gap: 10px; }
+.itemButtons { gap: 5px; }
+.itemButtons select { max-width: 65px; padding: 6px; }
+.itemButtons button { padding: 5px 8px; }
+.item textarea { display: block; width: 100%; resize: vertical; line-height: 1.5; }
+.variableButton { margin-top: 7px; font-size: .85rem !important; }
+.variableList { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; max-height: 180px; overflow: auto; }
+.variableList button { padding: 5px 8px; font-size: .8rem; }
+.addRow { padding: 12px; }
+.help { position: sticky; top: 90px; background: #fff; border: 1px solid #deded8; border-radius: 12px; padding: 14px; max-height: 75vh; overflow: auto; }
+.help h3 { margin: 0 0 12px; }
+.help p { display: grid; gap: 2px; padding: 5px 0; border-bottom: 1px solid #eee; font-size: .84rem; }
+.help code { color: #704918; }
+.help small { display: block; margin-top: 10px; color: #66726a; }
+.imageUpload { display: grid; gap: 5px; margin-bottom: 8px; }
+.overlay { position: fixed; inset: 0; background: #1119; display: grid; place-items: center; z-index: 30; padding: 18px; }
+.settings { background: white; width: min(100%, 650px); max-height: 90vh; overflow: auto; border-radius: 14px; padding: 22px; display: grid; gap: 16px; }
+.settingsHeader { display: flex; justify-content: space-between; align-items: center; }
+.settingsHeader h2 { margin: 0; }
+.settings .check { display: flex; align-items: center; gap: 8px; }
+.settings textarea { width: 100%; }
+@media (max-width: 800px) { .page { padding: 16px; } .editorGrid { grid-template-columns: 1fr; } .help { position: static; max-height: none; } .itemHeading, .item { grid-template-columns: 110px minmax(0,1fr); } .editorName { grid-template-columns: 1fr; } .template { align-items: start; flex-direction: column; } }

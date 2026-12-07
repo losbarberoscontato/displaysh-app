@@ -113,6 +113,7 @@ export async function loadCustomersData() {
     costCenters,
     financialTags,
     subscriptionModule,
+    contractsModule,
     bundlePlanQuery,
     subscriptionBundleVersions,
     organizationTimezone,
@@ -275,8 +276,14 @@ export async function loadCustomersData() {
       .eq("module_key", "subscription_plans")
       .maybeSingle(),
     supabase
+      .from("organization_module_entitlements")
+      .select("enabled")
+      .eq("organization_id", organizationId)
+      .eq("module_key", "contracts")
+      .maybeSingle(),
+    supabase
       .from("subscription_plans")
-      .select("id,name,description,active,archived_at")
+      .select("id,name,description,active,archived_at,contract_template_id")
       .eq("organization_id", organizationId)
       .eq("active", true)
       .is("archived_at", null)
@@ -306,7 +313,7 @@ export async function loadCustomersData() {
   const bundlePlanRows = bundlePlanQuery.error
     ? []
     : requireData(bundlePlanQuery, "Planos de assinatura") as Array<{
-        id: string; name: string; description: string | null; active: boolean; archived_at: string | null;
+        id: string; name: string; description: string | null; active: boolean; archived_at: string | null; contract_template_id: string | null;
       }>;
   const bundleVersionRows = subscriptionBundleVersions.error
     ? []
@@ -338,6 +345,7 @@ export async function loadCustomersData() {
     slotIntervalMinutes: Number(organizationTimezone.data?.slot_interval_minutes ?? 15),
     billingStatus: context.billingStatus,
     subscriptionModuleEnabled: subscriptionModule.error ? false : Boolean(subscriptionModule.data?.enabled),
+    contractsModuleEnabled: contractsModule.error ? false : Boolean(contractsModule.data?.enabled),
     customers: customerRows.map((customer) => ({
       ...customer,
       dependents: dependentRows.filter((item) => item.customer_id === customer.id),
@@ -1840,7 +1848,7 @@ export async function loadFinancialReportsData() {
 
 export async function loadModulesData() {
   const { context, supabase, organizationId } = await managerClient();
-  const [modules, entitlements, prices, assignment, kanbanPrices, kanbanBilling, subscription, organization] = await Promise.all([
+  const [modules, entitlements, prices, assignment, kanbanPrices, kanbanBilling, subscription, organization, contractsPrices, contractsBilling] = await Promise.all([
     supabase
       .from("platform_modules")
       .select("key,name,description,active")
@@ -1859,6 +1867,8 @@ export async function loadModulesData() {
     supabase.from("organization_kanban_billing").select("price_version_id,charge_starts_at").eq("organization_id", organizationId).maybeSingle(),
     supabase.from("saas_subscriptions").select("current_period_ends_at").eq("organization_id", organizationId).maybeSingle(),
     supabase.from("organizations").select("timezone").eq("id", organizationId).maybeSingle(),
+    supabase.from("platform_contracts_price_versions").select("id,product_key,monthly_price_cents,contract_version,contract_body,retired_at"),
+    supabase.from("organization_contracts_billing").select("price_version_id,charge_starts_at").eq("organization_id", organizationId).maybeSingle(),
   ]);
   return {
     organizationId,
@@ -1866,6 +1876,8 @@ export async function loadModulesData() {
     productKey: assignment.data?.product_key ?? null,
     kanbanPrices: (kanbanPrices.data ?? []) as { id: string; product_key: string; monthly_price_cents: number; contract_version: string; contract_body: string; retired_at: string | null }[],
     kanbanBilling: kanbanBilling.data as { price_version_id: string; charge_starts_at: string | null } | null,
+    contractsPrices: (contractsPrices.data ?? []) as { id: string; product_key: string; monthly_price_cents: number; contract_version: string; contract_body: string; retired_at: string | null }[],
+    contractsBilling: contractsBilling.data as { price_version_id: string; charge_starts_at: string | null } | null,
     nextChargeAt: subscription.data?.current_period_ends_at ?? null,
     timezone: organization.data?.timezone ?? "America/Sao_Paulo",
     modules: requireData(modules, "Módulos") as {

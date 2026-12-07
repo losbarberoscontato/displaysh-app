@@ -13,6 +13,7 @@ import { subscriptionDisplayStatus, subscriptionDisplayStatusLabels } from "@/li
 import styles from "./connected-client.module.css";
 import { InternalLinkModal } from "./internal-link-modal";
 import { safeExternalLink } from "@/lib/external-links";
+import { customerContractFields, type ContractAcceptanceMode } from "@/lib/contract-model";
 
 type Row = {
   id: string;
@@ -101,6 +102,7 @@ type BundleInstallment = { id: string; subscription_id: string; installment_numb
 type BundleSession = { id: string; subscription_id: string; session_number: number; release_on: string; scheduled_for: string | null; rescheduled_from?: string | null; installment_number: number; status: "AVAILABLE" | "SCHEDULED" | "COMPLETED" | "CONSUMED" | "CANCELED"; appointment_id: string | null; barber_id?: string | null; appointment?: { status: string; service_period: string | null; cancellation_outcome?: string | null; cancelled_at?: string | null; barber_id?: string | null; whatsapp_response_status?: string | null } | null };
 type BundleFixedSlot = { id: string; subscription_id: string; slot_number: number; weekday: number; local_time: string; barber_name_snapshot: string; environment_name_snapshot: string };
 type ActivePlanTab = "financeiro" | "agenda" | "contrato";
+type ContractDocument = { subscription_id: string; acceptance_mode: ContractAcceptanceMode; rendered_text: string; missing_variables: string[] };
 type SessionCancellationDraft = { sessionId: string; model: "bundle" | "legacy"; reason: string };
 type BundleRescheduleDraft = { sessionId: string; barberId: string; localDate: string; startsAt: string; observation: string; slots: Array<{ starts_at: string; ends_at: string }>; loading: boolean };
 type LegacyRescheduleDraft = { sessionId: string; barberId: string; localDate: string; startsAt: string; selections: BookingSelection[]; slots: AvailableSlot[]; loading: boolean };
@@ -227,6 +229,10 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   const [projectBookingDraft, setProjectBookingDraft] = useState<ProjectBookingDraft | null>(null);
   const [publicProjects, setPublicProjects] = useState<PublicProject[]>([]);
   const [contractBody, setContractBody] = useState<string | null>(null);
+  const [contractDocuments, setContractDocuments] = useState<ContractDocument[]>([]);
+  const [contractInput, setContractInput] = useState<Record<string, string>>({});
+  const [contractFile, setContractFile] = useState<File | null>(null);
+  const [contractUpdating, setContractUpdating] = useState(false);
   const [offerContractOpenFor, setOfferContractOpenFor] = useState<string | null>(null);
   const [message, setMessage] = useState("Carregando assinaturas…");
   const [acceptingSubscriptionOffer, setAcceptingSubscriptionOffer] = useState(false);
@@ -282,6 +288,12 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
       }
       const subscriptions = (data ?? []) as unknown as Row[];
       setRows(subscriptions);
+      if (subscriptions.length) {
+        const documents = await client.from("subscription_contract_documents")
+          .select("subscription_id,acceptance_mode,rendered_text,missing_variables")
+          .eq("organization_id", context.organization.id).in("subscription_id", subscriptions.map((item) => item.id));
+        if (!documents.error) setContractDocuments((documents.data ?? []) as ContractDocument[]);
+      } else setContractDocuments([]);
       const bundleSubscriptionIds = subscriptions
         .filter((item) => item.plan_version?.model === "SESSION_BUNDLE_V1")
         .map((item) => item.id);
@@ -502,6 +514,25 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     }
     setAcceptingSubscriptionOffer(true);
     try {
+      const document = contractDocuments.find((item) => item.subscription_id === id);
+      if (document?.missing_variables.length) {
+        setMessage("Preencha os dados pendentes e atualize o contrato antes do aceite.");
+        return;
+      }
+      if (document && document.acceptance_mode !== "CLICK") {
+        if (!contractFile) { setMessage(document.acceptance_mode === "SELFIE" ? "Tire uma foto do rosto antes de assinar." : "Envie uma foto do documento antes de assinar."); return; }
+        if (!["image/jpeg", "image/png", "image/webp"].includes(contractFile.type) || contractFile.size > 10 * 1024 * 1024) {
+          setMessage("Use imagem JPG, PNG ou WebP de até 10 MB."); return;
+        }
+        const ext = contractFile.type === "image/png" ? "png" : contractFile.type === "image/webp" ? "webp" : "jpg";
+        const path = `${context.organization.id}/${id}/${user?.id}/${crypto.randomUUID()}.${ext}`;
+        const upload = await client.storage.from("contract-evidence").upload(path, contractFile, { upsert: false, contentType: contractFile.type });
+        if (upload.error) { setMessage(upload.error.message); return; }
+        const registered = await client.rpc("register_subscription_contract_evidence", {
+          p_organization_id: context.organization.id, p_subscription_id: id, p_storage_path: path,
+        });
+        if (registered.error) { setMessage(registered.error.message); return; }
+      }
       const { error } = await client.rpc("accept_customer_subscription_offer", { p_organization_id: context.organization.id, p_subscription_id: id });
       if (error) {
         setMessage(`Não foi possível confirmar a assinatura: ${error.message}`);
@@ -513,6 +544,25 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     } finally {
       setAcceptingSubscriptionOffer(false);
     }
+  }
+  async function updateContractFields(id: string) {
+    if (!context || contractUpdating) return;
+    const client = getSupabaseBrowserClient();
+    if (!client) return;
+    setContractUpdating(true);
+    const result = await client.rpc("complete_subscription_contract_fields", {
+      p_organization_id: context.organization.id, p_subscription_id: id, p_values: contractInput,
+    });
+    if (result.error) setMessage(result.error.message);
+    else {
+      const refreshed = await client.from("subscription_contract_documents")
+        .select("subscription_id,acceptance_mode,rendered_text,missing_variables")
+        .eq("subscription_id", id).eq("organization_id", context.organization.id).single();
+      if (!refreshed.error && refreshed.data) setContractDocuments((current) => [...current.filter((item) => item.subscription_id !== id), refreshed.data as ContractDocument]);
+      setContractInput({});
+      setMessage("Contrato atualizado. Confira o texto antes de assinar.");
+    }
+    setContractUpdating(false);
   }
   async function acceptProjectOffer(offer: ProjectOffer) {
     if (!context) return;
@@ -782,6 +832,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   const selectedPlan = plans.find((plan) => plan.id === itemId);
   const selectedProject = publicProjects.find((project) => project.id === itemId);
   const selectedSubscriptionOffer = requestedOffers.find((row) => row.id === itemId);
+  const selectedOfferContractDocument = contractDocuments.find((item) => item.subscription_id === selectedSubscriptionOffer?.id);
   const selectedPlanExternalLink = selectedPlan ? safeExternalLink(selectedPlan.external_link) : null;
   const selectedSubscriptionOfferExternalLink = safeExternalLink(selectedSubscriptionOffer?.plan?.external_link);
   const selectedBundleOfferContract = bundleContracts.find((contract) => contract.subscription_id === selectedSubscriptionOffer?.id);
@@ -871,22 +922,36 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
           </div>
         </>;
       })() : selectedSubscriptionOffer.plan_version && <p>{selectedSubscriptionOffer.plan_version.billing_period === "BIWEEKLY" ? "Quinzenal" : "Mensal"} · {selectedSubscriptionOffer.plan_version.duration_months} mês(es) · {selectedSubscriptionOffer.plan_version.sessions_per_cycle} sessão(ões) por ciclo</p>}
-      {selectedSubscriptionOffer.contract_body_snapshot && <button className={styles.subscriptionContractTrigger} type="button" onClick={() => setOfferContractOpenFor(selectedSubscriptionOffer.id)}>Contrato</button>}
+      {(selectedOfferContractDocument || selectedSubscriptionOffer.contract_body_snapshot) && <button className={styles.subscriptionContractTrigger} type="button" onClick={() => setOfferContractOpenFor(selectedSubscriptionOffer.id)}>Contrato</button>}
+      {selectedOfferContractDocument?.missing_variables.length ? <div className={styles.contractRequirements}>
+        <strong>Complete os dados do contrato</strong>
+        {selectedOfferContractDocument.missing_variables.map((key) => {
+          const field = customerContractFields[key];
+          return field ? <label key={key}>{field.label}<input type={field.type} placeholder={field.placeholder} value={contractInput[key] ?? ""} onChange={(event) => setContractInput((current) => ({ ...current, [key]: event.target.value }))} /></label>
+            : <p key={key}>O gestor precisa completar o campo {key} antes do aceite.</p>;
+        })}
+        <button type="button" className={styles.subscriptionSecondary} disabled={contractUpdating || selectedOfferContractDocument.missing_variables.some((key) => !customerContractFields[key] || !contractInput[key]?.trim())} onClick={() => void updateContractFields(selectedSubscriptionOffer.id)}>{contractUpdating ? "Atualizando…" : "Atualizar contrato"}</button>
+      </div> : null}
+      {selectedOfferContractDocument?.acceptance_mode !== "CLICK" && selectedOfferContractDocument && <label className={styles.contractEvidence}>
+        <strong>{selectedOfferContractDocument.acceptance_mode === "SELFIE" ? "Foto do rosto" : "Documento com foto (CNH, RG ou passaporte)"}</strong>
+        <span>{selectedOfferContractDocument.acceptance_mode === "SELFIE" ? "Tire uma selfie para habilitar o aceite." : "Envie uma foto legível do documento para habilitar o aceite."}</span>
+        <input type="file" accept="image/jpeg,image/png,image/webp" capture={selectedOfferContractDocument.acceptance_mode === "SELFIE" ? "user" : "environment"} onChange={(event) => setContractFile(event.target.files?.[0] ?? null)} />
+      </label>}
       {message && <p role="alert">{message}</p>}
       <div className={styles.planActions}>
-        <button className={styles.subscriptionAction} type="button" disabled={acceptingSubscriptionOffer || (selectedSubscriptionOffer.plan_version?.model === "SESSION_BUNDLE_V1" && !selectedBundleOfferContract)} onClick={() => void acceptSubscriptionOffer(selectedSubscriptionOffer.id)}>{acceptingSubscriptionOffer ? "Assinando…" : "Assinar contrato"}</button>
+        <button className={styles.subscriptionAction} type="button" disabled={acceptingSubscriptionOffer || Boolean(selectedOfferContractDocument?.missing_variables.length) || Boolean(selectedOfferContractDocument && selectedOfferContractDocument.acceptance_mode !== "CLICK" && !contractFile) || (selectedSubscriptionOffer.plan_version?.model === "SESSION_BUNDLE_V1" && !selectedBundleOfferContract)} onClick={() => void acceptSubscriptionOffer(selectedSubscriptionOffer.id)}>{acceptingSubscriptionOffer ? "Assinando…" : "Assinar contrato"}</button>
         <button className={styles.subscriptionSecondary} type="button" disabled={acceptingSubscriptionOffer} onClick={() => void declineSubscriptionOffer(selectedSubscriptionOffer.id)}>Recusar</button>
       </div>
-      {offerContractOpenFor === selectedSubscriptionOffer.id && selectedSubscriptionOffer.contract_body_snapshot && <div className={styles.subscriptionContractLayer}>
+      {offerContractOpenFor === selectedSubscriptionOffer.id && (selectedOfferContractDocument || selectedSubscriptionOffer.contract_body_snapshot) && <div className={styles.subscriptionContractLayer}>
         <button className={styles.subscriptionContractBackdrop} type="button" aria-label="Fechar contrato" onClick={() => setOfferContractOpenFor(null)} />
         <section className={styles.subscriptionContractDialog} role="dialog" aria-modal="true" aria-labelledby="subscription-contract-title" aria-describedby="subscription-contract-body">
           <header className={styles.subscriptionContractHeader}>
             <h2 id="subscription-contract-title">Contrato</h2>
             <button className={styles.subscriptionContractClose} type="button" aria-label="Fechar contrato" onClick={() => setOfferContractOpenFor(null)}>×</button>
           </header>
-          <div className={styles.subscriptionContractBody} id="subscription-contract-body"><p>{selectedSubscriptionOffer.contract_body_snapshot}</p></div>
+          <div className={styles.subscriptionContractBody} id="subscription-contract-body"><p>{selectedOfferContractDocument?.rendered_text ?? selectedSubscriptionOffer.contract_body_snapshot}</p><a href={`/api/contracts/pdf?subscriptionId=${encodeURIComponent(selectedSubscriptionOffer.id)}`} target="_blank" rel="noreferrer">Abrir PDF</a></div>
           <footer className={`${styles.planActions} ${styles.subscriptionContractActions}`}>
-            <button className={styles.subscriptionAction} type="button" disabled={acceptingSubscriptionOffer || (selectedSubscriptionOffer.plan_version?.model === "SESSION_BUNDLE_V1" && !selectedBundleOfferContract)} onClick={() => void acceptSubscriptionOffer(selectedSubscriptionOffer.id)}>{acceptingSubscriptionOffer ? "Assinando…" : "Assinar contrato"}</button>
+            <button className={styles.subscriptionAction} type="button" disabled={acceptingSubscriptionOffer || Boolean(selectedOfferContractDocument?.missing_variables.length) || Boolean(selectedOfferContractDocument && selectedOfferContractDocument.acceptance_mode !== "CLICK" && !contractFile) || (selectedSubscriptionOffer.plan_version?.model === "SESSION_BUNDLE_V1" && !selectedBundleOfferContract)} onClick={() => void acceptSubscriptionOffer(selectedSubscriptionOffer.id)}>{acceptingSubscriptionOffer ? "Assinando…" : "Assinar contrato"}</button>
             <button className={styles.subscriptionSecondary} type="button" disabled={acceptingSubscriptionOffer} onClick={() => void declineSubscriptionOffer(selectedSubscriptionOffer.id)}>Recusar</button>
           </footer>
         </section>
@@ -1106,7 +1171,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
             </table>
             {!agendaRows.length && <p className={styles.subscriptionHint}>Nenhuma sessão cadastrada.</p>}
           </div>}
-          {subscriptionDetailsLoaded && activePlanTab === "contrato" && <div className={styles.activePlanContract}><pre>{row.contract_body_snapshot ?? contractBody ?? "Contrato não disponível."}</pre></div>}
+          {subscriptionDetailsLoaded && activePlanTab === "contrato" && <div className={styles.activePlanContract}><pre>{contractDocuments.find((item) => item.subscription_id === row.id)?.rendered_text ?? row.contract_body_snapshot ?? contractBody ?? "Contrato não disponível."}</pre>{row.contract_body_snapshot && <a href={`/api/contracts/pdf?subscriptionId=${encodeURIComponent(row.id)}`} target="_blank" rel="noreferrer">Abrir contrato em PDF</a>}</div>}
         </section>
       </article>
       {sessionCancellationDraft && <div className={styles.modalLayer} role="presentation">

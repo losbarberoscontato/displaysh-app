@@ -11,7 +11,7 @@ import { ActionMessage, EmptyState, Field, Panel, StatusChip } from "./shared";
 import { assertResult, connectedClient, runMutation } from "./mutation-utils";
 import styles from "./connected-manager.module.css";
 import { normalizePhoneE164 } from "@/lib/phone";
-import { centsFromInput, formatCents, formatRange, localDateTimeToIso, parsePostgresRange } from "./format";
+import { centsFromInput, formatCents, formatRange, parsePostgresRange } from "./format";
 import { cpfCnpjDigits, formatCpfCnpj, isCpfCnpjValid } from "@/lib/cpf-cnpj";
 import { showManagerError } from "@/components/manager-error-dialog";
 import { AppointmentAuxiliaryFields, auxiliaryDraftToServicePayload, type AuxiliaryDraft } from "./appointment-auxiliary-fields";
@@ -39,6 +39,7 @@ type Props = Omit<
   | "workIntervals"
   | "agendaEnvironments"
   | "subscriptionModuleEnabled"
+  | "contractsModuleEnabled"
 > &
   Partial<
     Pick<
@@ -62,6 +63,7 @@ type Props = Omit<
       | "workIntervals"
       | "agendaEnvironments"
       | "subscriptionModuleEnabled"
+      | "contractsModuleEnabled"
     >
   > & { subscriptionPlans?: unknown[] };
 type CustomerFilter = "ACTIVE" | "INACTIVE";
@@ -352,6 +354,7 @@ export function CustomersManager({
   costCenters = [],
   financialTags = [],
   subscriptionModuleEnabled = false,
+  contractsModuleEnabled = false,
 }: Props) {
   const router = useRouter();
   const todayInOrganization = dateInTimezone(new Date(), timezone);
@@ -378,7 +381,9 @@ export function CustomersManager({
   const [manualSubscriptionActivationDraft, setManualSubscriptionActivationDraft] = useState<ManualSubscriptionActivationDraft | null>(null);
   const [fixedScheduleEditDraft, setFixedScheduleEditDraft] = useState<FixedScheduleEditDraft | null>(null);
   const [subscriptionControlId, setSubscriptionControlId] = useState<string | null>(null);
-  const [subscriptionControlTab, setSubscriptionControlTab] = useState<"SESSIONS" | "FINANCE" | "SUMMARY">("SESSIONS");
+  const [subscriptionControlTab, setSubscriptionControlTab] = useState<"SESSIONS" | "FINANCE" | "SUMMARY" | "CONTRACT">("SESSIONS");
+  const [controlledContract, setControlledContract] = useState<{ template_name: string; acceptance_mode: string; rendered_text: string } | null>(null);
+  const [controlledEvidence, setControlledEvidence] = useState<{ kind: string; storage_path: string; created_at: string } | null>(null);
   const [subscriptionBundleContracts, setSubscriptionBundleContracts] = useState<Array<Record<string, unknown>>>([]);
   const [subscriptionBundleInstallments, setSubscriptionBundleInstallments] = useState<Array<Record<string, unknown>>>([]);
   const [subscriptionBundleSettlementUsers, setSubscriptionBundleSettlementUsers] = useState<Record<string, string>>({});
@@ -453,7 +458,7 @@ export function CustomersManager({
 
   useEffect(() => {
     if (!subscriptionBookingAvailabilityKey || !subscriptionBooking) {
-      setSubscriptionBookingAvailability({ key: "", loading: false, failed: false, slots: [] });
+      queueMicrotask(() => setSubscriptionBookingAvailability({ key: "", loading: false, failed: false, slots: [] }));
       return;
     }
     const selections = subscriptionBooking.serviceIds.map((serviceId) => ({
@@ -462,11 +467,11 @@ export function CustomersManager({
       quantity: 1,
     }));
     if (!selections.length) {
-      setSubscriptionBookingAvailability({ key: subscriptionBookingAvailabilityKey, loading: false, failed: true, slots: [] });
+      queueMicrotask(() => setSubscriptionBookingAvailability({ key: subscriptionBookingAvailabilityKey, loading: false, failed: true, slots: [] }));
       return;
     }
     let active = true;
-    setSubscriptionBookingAvailability({ key: subscriptionBookingAvailabilityKey, loading: true, failed: false, slots: [] });
+    queueMicrotask(() => setSubscriptionBookingAvailability({ key: subscriptionBookingAvailabilityKey, loading: true, failed: false, slots: [] }));
     void (async () => {
       try {
         const { data, error } = await connectedClient().rpc("get_available_slots", {
@@ -495,11 +500,11 @@ export function CustomersManager({
 
   useEffect(() => {
     if (!bundleAvailabilityKey) {
-      setBundleSessionAvailability({ key: "", loading: false, failed: false, slots: [] });
+      queueMicrotask(() => setBundleSessionAvailability({ key: "", loading: false, failed: false, slots: [] }));
       return;
     }
     let active = true;
-    setBundleSessionAvailability({ key: bundleAvailabilityKey, loading: true, failed: false, slots: [] });
+    queueMicrotask(() => { if (active) setBundleSessionAvailability({ key: bundleAvailabilityKey, loading: true, failed: false, slots: [] }); });
     void (async () => {
       try {
         const { data, error } = await connectedClient().rpc("get_manager_subscription_bundle_slots", {
@@ -686,8 +691,30 @@ export function CustomersManager({
     return () => { active = false; };
   }, [organizationId, subscriptionControlId, subscriptions]);
   useEffect(() => {
-    if (subscriptionControlId) setSubscriptionControlTab("SESSIONS");
+    if (subscriptionControlId) queueMicrotask(() => setSubscriptionControlTab("SESSIONS"));
   }, [subscriptionControlId]);
+  useEffect(() => {
+    if (!subscriptionControlId) { queueMicrotask(() => { setControlledContract(null); setControlledEvidence(null); }); return; }
+    const client = connectedClient();
+    let active = true;
+    void Promise.all([
+      client.from("subscription_contract_documents").select("template_name,acceptance_mode,rendered_text")
+        .eq("organization_id", organizationId).eq("subscription_id", subscriptionControlId).maybeSingle(),
+      client.from("subscription_contract_evidence").select("kind,storage_path,created_at")
+        .eq("organization_id", organizationId).eq("subscription_id", subscriptionControlId).is("purged_at", null).maybeSingle(),
+    ]).then(([document, evidence]) => {
+      if (active) { setControlledContract(document.data); setControlledEvidence(evidence.data); }
+    });
+    return () => { active = false; };
+  }, [organizationId, subscriptionControlId]);
+
+  async function openContractEvidence() {
+    if (!controlledEvidence) return;
+    const { data, error } = await connectedClient().storage.from("contract-evidence")
+      .createSignedUrl(controlledEvidence.storage_path, 60);
+    if (error || !data?.signedUrl) { showManagerError(error?.message ?? "Comprovante indisponível."); return; }
+    window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+  }
   const subscriptionStatusesByCustomer = useMemo(() => {
     const cyclesBySubscription = new Map<string, Array<Record<string, unknown>>>();
     for (const cycle of subscriptionCycles) {
@@ -2917,6 +2944,10 @@ export function CustomersManager({
                 <header className={styles.modalHeader}><div><small>Nova assinatura</small><h2 id="bundle-offer-confirm-title">Enviar aviso ao cliente?</h2></div><button className={styles.modalClose} type="button" aria-label="Fechar confirmação" disabled={bundleOfferSending} onClick={() => setBundleOfferConfirmationOpen(false)}><X size={19} /></button></header>
                 <div className={styles.form}>
                   <p id="bundle-offer-confirm-description">O contrato fica disponível no App do cliente, para validar o plano de assinatura o cliente deve realizar o aceite no app.</p>
+                  {(() => {
+                    const plan = subscriptionBundlePlans.find((item) => item.id === bundleOfferDraft.planId);
+                    return (!contractsModuleEnabled && !plan?.contract_template_id) && <p role="status" className={styles.notice}>Plano sem contrato gerenciado pelo sistema, para gerenciar contrato pelo sistema você deve ativar o módulo contratos nas configurações. O contrato padrão ou legado continua disponível para esta oferta.</p>;
+                  })()}
                   <div className={styles.subscriptionBundleConfirmActions}>
                     <button className={`${styles.button} ${styles.buttonSoft}`} type="button" disabled={bundleOfferSending} onClick={() => setBundleOfferConfirmationOpen(false)}>Voltar</button>
                     <button className={`${styles.button} ${styles.buttonSoft}`} type="button" disabled={bundleOfferSending} onClick={() => void submitBundleOffer(false)}>{bundleOfferSending ? "Criando…" : "Apenas criar o plano"}</button>
@@ -3006,8 +3037,20 @@ export function CustomersManager({
               <div className={styles.subscriptionControlBody}>
                 {awaitingCustomerConsent && <p className={styles.provisionalSubscriptionNotice}>Ativação provisória para organizar a agenda. O contrato ainda aguarda aceite do cliente. Recebimentos registrados serão preservados para ajuste manual se o cliente recusar.</p>}
                 <nav className={styles.subscriptionControlTabs} role="tablist" aria-label="Seções do controle da assinatura">
-                  {([['SESSIONS', 'Sessões'], ['FINANCE', 'Financeiro'], ['SUMMARY', 'Resumo']] as const).map(([tab, label]) => <button key={tab} type="button" role="tab" aria-selected={subscriptionControlTab === tab} className={subscriptionControlTab === tab ? styles.subscriptionControlTabActive : styles.subscriptionControlTab} onClick={() => setSubscriptionControlTab(tab)}>{label}</button>)}
+                  {([['SESSIONS', 'Sessões'], ['FINANCE', 'Financeiro'], ['SUMMARY', 'Resumo'], ['CONTRACT', 'Contrato']] as const).map(([tab, label]) => <button key={tab} type="button" role="tab" aria-selected={subscriptionControlTab === tab} className={subscriptionControlTab === tab ? styles.subscriptionControlTabActive : styles.subscriptionControlTab} onClick={() => setSubscriptionControlTab(tab)}>{label}</button>)}
                 </nav>
+                {subscriptionControlTab === "CONTRACT" && <section className={styles.subscriptionBundleReview}>
+                  <h3>Contrato</h3>
+                  <p><strong>Modelo:</strong> {controlledContract?.template_name ?? "Contrato padrão ou legado"}</p>
+                  <p><strong>Forma de aceite:</strong> {controlledContract?.acceptance_mode === "SELFIE" ? "Foto do rosto" : controlledContract?.acceptance_mode === "PHOTO_ID" ? "Documento com foto" : "Clique no botão"}</p>
+                  <p><strong>Aceite:</strong> {subscription.contract_accepted_at ? new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: timezone }).format(new Date(String(subscription.contract_accepted_at))) : "Pendente"}</p>
+                  <div className={styles.toolbarGroup}>
+                    <a className={styles.button} href={`/api/contracts/pdf?subscriptionId=${encodeURIComponent(subscriptionControlId)}`} target="_blank" rel="noreferrer">Abrir contrato em PDF</a>
+                    {controlledEvidence && <button className={`${styles.button} ${styles.buttonSoft}`} type="button" onClick={() => void openContractEvidence()}>{controlledEvidence.kind === "SELFIE" ? "Abrir foto do rosto" : "Abrir documento"}</button>}
+                  </div>
+                  {controlledEvidence && <p><small>Comprovante enviado em {new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: timezone }).format(new Date(controlledEvidence.created_at))}.</small></p>}
+                  <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{controlledContract?.rendered_text ?? "O contrato padrão desta assinatura está disponível no PDF."}</pre>
+                </section>}
                 {subscriptionControlTab === "SESSIONS" && <div className={styles.subscriptionControlLegend}><span><i className={styles.subscriptionDotAvailable} />Em aberto</span><span><i className={styles.subscriptionDotScheduled} />Agendada</span><span><i className={styles.subscriptionDotCompleted} />Concluída</span><span><i className={styles.subscriptionDotCanceled} />Cancelada</span></div>}
                 {isBundlePlan && subscriptionControlTab === "SUMMARY" && <section className={styles.subscriptionBundleReview}>
                   <h3>Resumo da assinatura</h3>

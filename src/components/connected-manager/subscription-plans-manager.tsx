@@ -66,8 +66,6 @@ export function SubscriptionPlansManager(props: Props) {
   const [planExternalLinkEditing, setPlanExternalLinkEditing] = useState(false);
   const [draft, setDraft] = useState<BundleDraft>(emptyDraft);
   const [planFilter, setPlanFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE" | "ARCHIVED">("ACTIVE");
-  const [contractPlanId, setContractPlanId] = useState<string | null>(null);
-  const [contractBody, setContractBody] = useState("");
 
   const editingPlan = props.plans.find((plan) => plan.id === editingPlanId) ?? null;
   const sessionsPerPeriod = Number(draft.sessionsPerPeriod) || 0;
@@ -253,17 +251,6 @@ export function SubscriptionPlansManager(props: Props) {
     if (archived) router.refresh();
   }
 
-  async function saveContract(planId: string) {
-    const saved = await runMutation(setMessage, async () => {
-      await assertResult(await connectedClient().rpc("set_subscription_plan_contract", {
-        p_organization_id: props.organizationId,
-        p_plan_id: planId,
-        p_contract_body: contractBody.trim() || null,
-      }));
-    }, "Contrato do plano salvo.");
-    if (saved) { setContractPlanId(null); router.refresh(); }
-  }
-
   async function savePlanExternalLink() {
     if (!editingPlanId) return;
     let externalLink: string | null;
@@ -298,7 +285,6 @@ export function SubscriptionPlansManager(props: Props) {
     <Panel title="Planos cadastrados" titleAdornment={<select className={styles.subscriptionPlanFilterSelect} aria-label="Filtrar planos" value={planFilter} onChange={(event) => setPlanFilter(event.target.value as typeof planFilter)}><option value="ALL">Todos</option><option value="ACTIVE">Ativos</option><option value="INACTIVE">Inativos</option><option value="ARCHIVED">Arquivados</option></select>} description={`${visiblePlans.length} de ${props.plans.length} planos`} action={<button className={styles.button} type="button" disabled={!props.subscriptionModuleEnabled} onClick={() => openPlanForm()}>Novo plano</button>}>
       <div className={styles.list}>{visiblePlans.map((plan) => {
         const version = versionByPlan.get(plan.id);
-        const editingContract = contractPlanId === plan.id;
         const archived = plan.archived_at !== null;
         const isBundle = version?.model === "SESSION_BUNDLE_V1";
         return <article className={`${styles.row} ${styles.subscriptionPlanRow}`} key={plan.id}>
@@ -315,9 +301,8 @@ export function SubscriptionPlansManager(props: Props) {
               <button type="button" className={`${styles.button} ${styles.buttonSoft} ${styles.buttonSmall}`} disabled={!props.subscriptionModuleEnabled} onClick={() => openPlanForm(plan.id)}>Editar</button>
               <button type="button" className={`${styles.button} ${styles.buttonSoft} ${styles.subscriptionPlanArchive}`} aria-label={`Arquivar plano ${plan.name}`} title="Arquivar plano" onClick={() => void archivePlan(plan)}><Archive size={17} aria-hidden="true" /></button>
             </>}
-            <button type="button" className={`${styles.button} ${styles.buttonSoft} ${styles.buttonSmall}`} disabled={!props.subscriptionModuleEnabled} aria-expanded={editingContract} onClick={() => { setContractPlanId(editingContract ? null : plan.id); setContractBody(plan.contract_body_override ?? ""); }}>{editingContract ? "Fechar contrato" : "Editar contrato"}</button>
+            <button type="button" className={`${styles.button} ${styles.buttonSoft} ${styles.buttonSmall}`} disabled={!props.subscriptionModuleEnabled} onClick={() => router.push(`/gestor/contratos?planId=${encodeURIComponent(plan.id)}`)}>Editar contrato</button>
           </div>
-          {editingContract && <div className={`${styles.formWide} ${styles.subscriptionPlanContractEditor}`}><textarea value={contractBody} onChange={(event) => setContractBody(event.target.value)} minLength={20} rows={6} placeholder="Contrato específico deste plano. Deixe vazio para usar o contrato padrão." /><div className={styles.toolbarGroup}><button type="button" className={styles.button} onClick={() => void saveContract(plan.id)}>Salvar contrato</button><small className={styles.muted}>Novas ofertas usam este texto; contratos já aceitos permanecem congelados.</small></div></div>}
         </article>;
       })}</div>
     </Panel>

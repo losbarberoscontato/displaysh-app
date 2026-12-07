@@ -12,10 +12,12 @@ import styles from "./connected-manager.module.css";
 import { showManagerError } from "@/components/manager-error-dialog";
 
 type ModuleData = AwaitedReturn<typeof loadModulesData>;
-type Props = Omit<ModuleData, "productKey" | "kanbanPrices" | "kanbanBilling" | "nextChargeAt" | "timezone"> & {
+type Props = Omit<ModuleData, "productKey" | "kanbanPrices" | "kanbanBilling" | "contractsPrices" | "contractsBilling" | "nextChargeAt" | "timezone"> & {
   productKey?: ModuleData["productKey"];
   kanbanPrices?: ModuleData["kanbanPrices"];
   kanbanBilling?: ModuleData["kanbanBilling"];
+  contractsPrices?: ModuleData["contractsPrices"];
+  contractsBilling?: ModuleData["contractsBilling"];
   nextChargeAt?: ModuleData["nextChargeAt"];
   timezone?: ModuleData["timezone"];
 };
@@ -30,6 +32,8 @@ export function ModulesManager(props: Props) {
   const priceByKey = new Map(props.prices.map((item) => [item.module_key, item]));
   const kanbanPrice = props.kanbanPrices?.find((item) => item.product_key === props.productKey && !item.retired_at);
   const pinnedKanbanPrice = props.kanbanPrices?.find((item) => item.id === props.kanbanBilling?.price_version_id);
+  const contractsPrice = props.contractsPrices?.find((item) => item.product_key === props.productKey && !item.retired_at);
+  const pinnedContractsPrice = props.contractsPrices?.find((item) => item.id === props.contractsBilling?.price_version_id);
   const nextCharge = props.nextChargeAt ? new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: props.timezone ?? "America/Sao_Paulo" }).format(new Date(props.nextChargeAt)) : "próximo ciclo de cobrança";
 
   async function changeKanban(action: "ENABLE" | "DISABLE") {
@@ -40,9 +44,18 @@ export function ModulesManager(props: Props) {
     await assertResult(result);
   }
 
+  async function changeContracts(action: "ENABLE" | "DISABLE") {
+    const result = await connectedClient().functions.invoke("stripe-contracts-module", {
+      body: { organizationId: props.organizationId, action, contractVersion: action === "ENABLE" ? contractsPrice?.contract_version : null },
+      headers: { "idempotency-key": crypto.randomUUID() },
+    });
+    await assertResult(result);
+  }
+
   async function disable(moduleKey: string) {
     const saved = await runMutation(setMessage, async () => {
       if (moduleKey === "kanban") { await changeKanban("DISABLE"); return; }
+      if (moduleKey === "contracts") { await changeContracts("DISABLE"); return; }
       if (moduleKey === "appointment_assistants") {
         await assertResult(await connectedClient().rpc("set_appointment_assistants_module_enabled", {
           p_organization_id: props.organizationId,
@@ -55,7 +68,9 @@ export function ModulesManager(props: Props) {
         p_module_key: moduleKey,
         p_enabled: false,
       }));
-    }, moduleKey === "kanban"
+    }, moduleKey === "contracts"
+      ? "Contratos desativado. Modelos e contratos aceitos foram preservados; o item recorrente saiu da assinatura."
+      : moduleKey === "kanban"
       ? "Kanban desativado. Os quadros e cards foram preservados; o item recorrente saiu da assinatura."
       : moduleKey === "appointment_assistants"
       ? "Recurso desativado. As comissões já geradas e os atendimentos existentes foram preservados."
@@ -83,6 +98,7 @@ export function ModulesManager(props: Props) {
     }
     const saved = await runMutation(setMessage, async () => {
       if (activationModuleKey === "kanban") { await changeKanban("ENABLE"); return; }
+      if (activationModuleKey === "contracts") { await changeContracts("ENABLE"); return; }
       await assertResult(await connectedClient().rpc("accept_module_contract_and_enable", {
         p_organization_id: props.organizationId,
         p_module_key: activationModuleKey,
@@ -105,16 +121,17 @@ export function ModulesManager(props: Props) {
       <div className={styles.list}>
         {props.modules.map((module) => {
           const enabled = enabledByKey.get(module.key) ?? false;
-          const price = module.key === "kanban" ? (enabled ? pinnedKanbanPrice ?? kanbanPrice : kanbanPrice) : priceByKey.get(module.key);
+          const price = module.key === "kanban" ? (enabled ? pinnedKanbanPrice ?? kanbanPrice : kanbanPrice)
+            : module.key === "contracts" ? (enabled ? pinnedContractsPrice ?? contractsPrice : contractsPrice) : priceByKey.get(module.key);
           return <article className={styles.integration} key={module.key}>
             <div className={styles.integrationInfo}>
               <span className={styles.toolbarGroup}><strong>{module.name}</strong><StatusChip active={enabled} label={enabled ? "ATIVO" : "INATIVO"} /></span>
               <p>{module.description}</p>
-              <small>{module.key === "appointment_assistants" ? "Sem custo adicional" : price ? `${formatCents(price.monthly_price_cents)}/mês · cobrança em ${module.key === "kanban" ? nextCharge : "próximo ciclo"}` : "Preço ainda não configurado pela plataforma"}</small>
-              {module.key === "kanban" && !enabled && kanbanPrice && !props.nextChargeAt && <small>Data do próximo ciclo indisponível. Aguarde a sincronização da assinatura Stripe.</small>}
+              <small>{module.key === "appointment_assistants" ? "Sem custo adicional" : price ? `${formatCents(price.monthly_price_cents)}/mês · cobrança em ${module.key === "kanban" || module.key === "contracts" ? nextCharge : "próximo ciclo"}` : "Preço ainda não configurado pela plataforma"}</small>
+              {(module.key === "kanban" || module.key === "contracts") && !enabled && price && !props.nextChargeAt && <small>Data do próximo ciclo indisponível. Aguarde a sincronização da assinatura Stripe.</small>}
             </div>
             {module.key === "projects" && <small>Se desativado, dados existentes entram em retenção de 60 dias.</small>}
-            <button className={`${styles.button} ${enabled ? styles.buttonDanger : ""}`} type="button" disabled={module.key === "kanban" && !enabled && (!kanbanPrice || !props.nextChargeAt)} onClick={() => { if (enabled) void disable(module.key); else if (module.key === "appointment_assistants") void enableFreeModule(); else { setActivationModuleKey(module.key); setActivationOpen(true); } }}>{enabled ? "Desativar" : "Ativar"}</button>
+            <button className={`${styles.button} ${enabled ? styles.buttonDanger : ""}`} type="button" disabled={!enabled && ((module.key === "kanban" && (!kanbanPrice || !props.nextChargeAt)) || (module.key === "contracts" && (!contractsPrice || !props.nextChargeAt)))} onClick={() => { if (enabled) void disable(module.key); else if (module.key === "appointment_assistants") void enableFreeModule(); else { setActivationModuleKey(module.key); setActivationOpen(true); } }}>{enabled ? "Desativar" : "Ativar"}</button>
           </article>;
         })}
       </div>
@@ -127,10 +144,10 @@ export function ModulesManager(props: Props) {
           <button className={styles.modalClose} type="button" aria-label="Fechar" onClick={() => setActivationOpen(false)}>×</button>
         </header>
         <div className={styles.form}>
-          {activationModuleKey === "kanban" ? <>
-            <p className={styles.muted}>{kanbanPrice?.contract_body}</p>
-            <p className={styles.muted}>Valor: {kanbanPrice ? formatCents(kanbanPrice.monthly_price_cents) : "—"}/mês. Início da cobrança: {nextCharge}. Sem cobrança proporcional neste ciclo; durante o trial, no primeiro ciclo pago.</p>
-            <label className={styles.check}><input type="checkbox" checked={activationAccepted} onChange={(event) => setActivationAccepted(event.target.checked)} /> Li e aceito o aditivo {kanbanPrice?.contract_version} e autorizo a cobrança recorrente.</label>
+          {activationModuleKey === "kanban" || activationModuleKey === "contracts" ? <>
+            <p className={styles.muted}>{activationModuleKey === "kanban" ? kanbanPrice?.contract_body : contractsPrice?.contract_body}</p>
+            <p className={styles.muted}>Valor: {activationModuleKey === "kanban" ? (kanbanPrice ? formatCents(kanbanPrice.monthly_price_cents) : "—") : (contractsPrice ? formatCents(contractsPrice.monthly_price_cents) : "—")}/mês. Início da cobrança: {nextCharge}. Sem cobrança proporcional neste ciclo; durante o trial, no primeiro ciclo pago.</p>
+            <label className={styles.check}><input type="checkbox" checked={activationAccepted} onChange={(event) => setActivationAccepted(event.target.checked)} /> Li e aceito o aditivo {activationModuleKey === "kanban" ? kanbanPrice?.contract_version : contractsPrice?.contract_version} e autorizo a cobrança recorrente.</label>
           </> : <>
             <p className={styles.muted}>A gestão é responsável pelas cobranças deste módulo. O sistema não processa pagamentos, não cobra clientes e não se responsabiliza pelos valores pagos.</p>
             <p className={styles.muted}>O módulo de pagamentos online ainda não está ativo; esta integração será disponibilizada futuramente.</p>

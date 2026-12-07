@@ -70,6 +70,11 @@ export function AdminControlPlane({ data }: { data: AdminControlPlaneData }) {
   const [kanbanLiveId, setKanbanLiveId] = useState("");
   const [kanbanContractVersion, setKanbanContractVersion] = useState("");
   const [kanbanContractBody, setKanbanContractBody] = useState("");
+  const [contractsProduct, setContractsProduct] = useState("los-barberos");
+  const [contractsTestId, setContractsTestId] = useState("");
+  const [contractsLiveId, setContractsLiveId] = useState("");
+  const [contractsVersion, setContractsVersion] = useState("v1");
+  const [contractsBody, setContractsBody] = useState("O módulo Contratos custa R$ 8,70 por mês, cobrado na assinatura do sistema a partir do próximo ciclo, sem cobrança proporcional. A desativação interrompe a cobrança futura e preserva os contratos já aceitos.");
 
   const subscriptionByOrganization = useMemo(
     () => new Map(data.subscriptions.map((subscription) => [subscription.organization_id, subscription])),
@@ -185,6 +190,24 @@ export function AdminControlPlane({ data }: { data: AdminControlPlaneData }) {
     finally { setModuleSaving(null); }
   }
 
+  async function publishContractsPrice(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setModuleSaving("contracts"); setMutationError(null);
+    try {
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) throw new Error("Supabase não configurado.");
+      const result = await supabase.rpc("publish_platform_contracts_price", {
+        p_product_key: contractsProduct, p_monthly_price_cents: 870,
+        p_stripe_test_price_id: contractsTestId.trim(), p_stripe_live_price_id: contractsLiveId.trim(),
+        p_contract_version: contractsVersion.trim(), p_contract_body: contractsBody.trim(),
+      });
+      if (result.error) throw new Error(result.error.message);
+      setFeedback({ kind: "success", message: "Preço e aditivo de Contratos publicados." });
+      router.refresh();
+    } catch (error) { setMutationError(error instanceof Error ? error.message : "Não foi possível publicar a configuração de Contratos."); }
+    finally { setModuleSaving(null); }
+  }
+
   useEffect(() => {
     if (!accessChange) return;
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -229,8 +252,8 @@ export function AdminControlPlane({ data }: { data: AdminControlPlaneData }) {
         </section>
 
         <section className={styles.panel} aria-labelledby="modules-title">
-          <div className={styles.panelHeading}><div><h2 id="modules-title">Módulos e preços futuros</h2><p>Configuração exclusiva do Platform Admin. Ainda não altera o Stripe.</p></div></div>
-          {(data.modules ?? []).length === 0 ? <div className={styles.empty}><CircleOff size={28} /><strong>Nenhum módulo cadastrado</strong></div> : <div className={styles.tableWrap}><table className={styles.table}><thead><tr><th>Módulo</th><th>Preço mensal</th><th>Vigência</th><th /></tr></thead><tbody>{(data.modules ?? []).filter((module) => module.key !== "kanban").map((module) => { const current = (data.modulePrices ?? []).find((price) => price.module_key === module.key && !price.effective_until) ?? (data.modulePrices ?? []).find((price) => price.module_key === module.key); return <tr key={module.key}><td><strong>{module.name}</strong><small>{module.description}</small></td><td><input aria-label={`Preço de ${module.name}`} inputMode="decimal" defaultValue={current ? (current.monthly_price_cents / 100).toFixed(2).replace(".", ",") : ""} onChange={(event) => setModulePriceDrafts((drafts) => ({ ...drafts, [module.key]: event.target.value }))} /></td><td>{current?.effective_from ?? "—"}</td><td><button type="button" disabled={moduleSaving === module.key} onClick={() => void saveModulePrice(module.key)}>{moduleSaving === module.key ? "Salvando…" : "Salvar preço"}</button>{current && <small>{formatModuleCents(current.monthly_price_cents)}</small>}</td></tr>; })}</tbody></table></div>}
+          <div className={styles.panelHeading}><div><h2 id="modules-title">Módulos e preços</h2><p>Kanban e Contratos usam itens recorrentes no Stripe. Os demais preços são configurações futuras.</p></div></div>
+          {(data.modules ?? []).length === 0 ? <div className={styles.empty}><CircleOff size={28} /><strong>Nenhum módulo cadastrado</strong></div> : <div className={styles.tableWrap}><table className={styles.table}><thead><tr><th>Módulo</th><th>Preço mensal</th><th>Vigência</th><th /></tr></thead><tbody>{(data.modules ?? []).filter((module) => module.key !== "kanban" && module.key !== "contracts").map((module) => { const current = (data.modulePrices ?? []).find((price) => price.module_key === module.key && !price.effective_until) ?? (data.modulePrices ?? []).find((price) => price.module_key === module.key); return <tr key={module.key}><td><strong>{module.name}</strong><small>{module.description}</small></td><td><input aria-label={`Preço de ${module.name}`} inputMode="decimal" defaultValue={current ? (current.monthly_price_cents / 100).toFixed(2).replace(".", ",") : ""} onChange={(event) => setModulePriceDrafts((drafts) => ({ ...drafts, [module.key]: event.target.value }))} /></td><td>{current?.effective_from ?? "—"}</td><td><button type="button" disabled={moduleSaving === module.key} onClick={() => void saveModulePrice(module.key)}>{moduleSaving === module.key ? "Salvando…" : "Salvar preço"}</button>{current && <small>{formatModuleCents(current.monthly_price_cents)}</small>}</td></tr>; })}</tbody></table></div>}
           <form onSubmit={(event) => void publishKanbanPrice(event)}>
             <h3>Kanban por sistema</h3>
             <p>Publique valor, IDs Stripe de teste e produção e aditivo. A nova versão vale para novas ativações.</p>
@@ -242,6 +265,17 @@ export function AdminControlPlane({ data }: { data: AdminControlPlaneData }) {
             <label>Texto do aditivo <textarea value={kanbanContractBody} onChange={(event) => setKanbanContractBody(event.target.value)} minLength={20} required /></label>
             <button type="submit" disabled={moduleSaving === "kanban"}>Publicar Kanban</button>
             {(data.kanbanPrices ?? []).filter((price) => price.product_key === kanbanProduct && !price.retired_at).map((price) => <p key={price.id}>Vigente: {formatModuleCents(price.monthly_price_cents)}/mês · {price.contract_version} · {new Date(price.published_at).toLocaleDateString("pt-BR")}<br />Teste: {price.stripe_test_price_id} · Produção: {price.stripe_live_price_id}</p>)}
+          </form>
+          <form onSubmit={(event) => void publishContractsPrice(event)}>
+            <h3>Contratos por sistema</h3>
+            <p>Mensalidade fixa de R$ 8,70. Informe os IDs de Price mensal em BRL no Stripe e publique o aditivo.</p>
+            <label>Sistema <select value={contractsProduct} onChange={(event) => setContractsProduct(event.target.value)}><option value="los-barberos">Los Barberos</option><option value="le-gras">Le Gras</option><option value="pro-stetic">Pro Stetic</option><option value="music-pro">Music Pro</option><option value="ateliepro">AteliePro</option></select></label>
+            <label>Stripe Price ID de teste <input value={contractsTestId} onChange={(event) => setContractsTestId(event.target.value)} required /></label>
+            <label>Stripe Price ID de produção <input value={contractsLiveId} onChange={(event) => setContractsLiveId(event.target.value)} required /></label>
+            <label>Versão do aditivo <input value={contractsVersion} onChange={(event) => setContractsVersion(event.target.value)} required /></label>
+            <label>Texto do aditivo <textarea value={contractsBody} onChange={(event) => setContractsBody(event.target.value)} minLength={20} required /></label>
+            <button type="submit" disabled={moduleSaving === "contracts"}>Publicar Contratos</button>
+            {(data.contractsPrices ?? []).filter((price) => price.product_key === contractsProduct && !price.retired_at).map((price) => <p key={price.id}>Vigente: {formatModuleCents(price.monthly_price_cents)}/mês · {price.contract_version} · {new Date(price.published_at).toLocaleDateString("pt-BR")}<br />Teste: {price.stripe_test_price_id} · Produção: {price.stripe_live_price_id}</p>)}
           </form>
         </section>
 

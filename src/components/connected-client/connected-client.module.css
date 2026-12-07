@@ -386,6 +386,10 @@
 .activePlanActions button:disabled { color: #8d9690; cursor: not-allowed; opacity: .58; }
 .activePlanContract { padding: 14px; border: 1px solid var(--border, #ded8cc); border-radius: 12px; background: var(--surface, #fff); }
 .activePlanContract pre { margin: 0; color: var(--ink, #173c31); font: inherit; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
+.contractRequirements, .contractEvidence { display: grid; gap: .65rem; margin: 1rem 0; padding: 1rem; border: 1px solid #ded8cc; border-radius: 12px; background: #fff; }
+.contractRequirements label { display: grid; gap: .35rem; }
+.contractRequirements input, .contractEvidence input { font: inherit; padding: .65rem; border: 1px solid #ccc5d1; border-radius: 8px; max-width: 100%; }
+.contractEvidence span { color: #625e68; }
 .modal label textarea, .modal label select, .modal label input[type="date"] { width: 100%; min-height: 44px; margin-top: 5px; padding: 10px 12px; border: 1px solid var(--border, #ded8cc); border-radius: 10px; background: var(--surface, #fff); color: var(--ink, #173c31); font: inherit; }
 .modal label textarea { min-height: 88px; resize: vertical; }
 .subscriptionHint { color: var(--muted, #68736d); font-size: 11px; }
