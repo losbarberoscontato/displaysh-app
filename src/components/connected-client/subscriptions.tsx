@@ -188,16 +188,6 @@ const paymentMethodLabel: Record<string, string> = {
   ONLINE: "Link de pagamento",
   CRYPTO: "Cripto",
 };
-const bundlePaymentMethodLabel: Record<string, string> = {
-  ONLINE: "Link de pagamento",
-  CARD: "Cartão",
-  PIX: "Pix",
-  BOLETO: "Boleto",
-  CASH: "Dinheiro",
-  CRYPTO: "Cripto",
-  UPFRONT: "À vista",
-};
-
 export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab = "financeiro" }: { view?: SubscriptionView; itemId?: string; initialTab?: ActivePlanTab }) {
   const { context, customer, user } = useConnectedClient();
   const [rows, setRows] = useState<Row[]>([]);
@@ -825,10 +815,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
 
   if (view === "subscription-offer" && selectedSubscriptionOffer) return <section className={styles.subscriptionStack}>
     <header>
-      <Link href={route("/cliente/assinaturas")} className={styles.subscriptionBack}>← Assinaturas</Link>
-      <span className={styles.planKind}>Plano enviado pelo gestor</span>
       <h1 className={styles.subscriptionOfferTitle}>{selectedSubscriptionOffer.plan?.name ?? "Plano"}</h1>
-      <p className={styles.subscriptionOfferDescription}>{selectedSubscriptionOffer.plan?.description ?? "Confira os detalhes antes de aceitar ou recusar."}</p>
     </header>
     <article className={styles.subscriptionCard}>
       {selectedSubscriptionOffer.plan_version?.model === "SESSION_BUNDLE_V1" ? (() => {
@@ -854,27 +841,26 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
           ? percentage(discountValue)
           : discountType === "FIXED" ? money(discountValue) : "Sem desconto";
         const weekdays = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"];
-        const serviceName = context?.services.find((service) => service.id === contract?.service_id)?.name ?? "Serviço do plano";
         return <>
           <div className={styles.subscriptionOfferSummary}>
             <h2>Resumo da assinatura</h2>
-            <p><strong>Plano:</strong> {selectedSubscriptionOffer.plan?.name ?? "Plano"} · <strong>Serviço:</strong> {serviceName}</p>
             <p><strong>Agendamento:</strong> {schedulingMode === "FIXED" ? `Fixo · ${sessionsPerWeek} sessões por semana` : `Livre · ${totalSessions} sessões${sessionsPerMonth > 0 ? ` · ${sessionsPerMonth} por mês` : ` · ${sessionsPerWeek} por semana`}`}</p>
             <p><strong>Primeira sessão:</strong> {formatDate(contract?.first_session_date ?? null)} · <strong>Duração:</strong> {sessionDuration} min</p>
             {schedulingMode === "FIXED" && <ul>{selectedBundleOfferSlots.map((slot) => <li key={slot.id}>Sessão {slot.slot_number}: {slot.barber_name_snapshot} · {slot.environment_name_snapshot} · {weekdays[slot.weekday] ?? "Dia não definido"} · {slot.local_time.slice(0, 5)}</li>)}</ul>}
             <div className={styles.subscriptionOfferFinance}>
-              <p><strong>Total do plano:</strong> {money(total)} <span aria-hidden="true">|</span> <strong>Parcelas:</strong> {installmentCount} <span aria-hidden="true">|</span> <strong>Desconto por parcela:</strong> {discountLabel}</p>
-              <p><strong>Valor por sessão:</strong> {money(pricePerSession)}</p>
+              <p><strong>Total do plano:</strong> {money(total)}</p>
+              <p><strong>Parcelas:</strong> {installmentCount}</p>
+              <p><strong>Desconto por parcela:</strong> {discountLabel}</p>
               {entryCents > 0
                 ? <p><strong>Entrada:</strong> {money(entryCents)} <span aria-hidden="true">|</span> <strong>Venc.:</strong> {formatDate(contract?.entry_due_on ?? null)}</p>
                 : <p><strong>Entrada:</strong> Sem entrada</p>}
-              <p><strong>Parcela:</strong> {money(discountedInstallment)} <span aria-hidden="true">|</span> <strong>Venc.:</strong> {formatDate(contract?.first_installment_due_on ?? null)} <span aria-hidden="true">|</span> <strong>Recorrência:</strong> Mensal</p>
-              <p><strong>Forma de pagamento:</strong> {bundlePaymentMethodLabel[selectedSubscriptionOffer.payment_method] ?? selectedSubscriptionOffer.payment_method}</p>
+              <p><strong>Parcela:</strong> {money(discountedInstallment)} <span aria-hidden="true">|</span> <strong>Venc.:</strong> {formatDate(contract?.first_installment_due_on ?? null)}</p>
+              <p><strong>Recorrência:</strong> Mensal</p>
             </div>
           </div>
         </>;
-      })() : selectedSubscriptionOffer.plan_version && <p>{selectedSubscriptionOffer.plan_version.billing_period === "BIWEEKLY" ? "Quinzenal" : "Mensal"} · {selectedSubscriptionOffer.plan_version.duration_months} mês(es) · {selectedSubscriptionOffer.plan_version.sessions_per_cycle} sessão(ões) por ciclo · pagamento: {paymentMethodLabel[selectedSubscriptionOffer.plan_version.payment_method] ?? selectedSubscriptionOffer.plan_version.payment_method}</p>}
-      {selectedSubscriptionOffer.contract_body_snapshot && <button className={styles.subscriptionContractTrigger} type="button" onClick={() => setOfferContractOpenFor(selectedSubscriptionOffer.id)}>Contrato <span aria-hidden="true">⌄</span></button>}
+      })() : selectedSubscriptionOffer.plan_version && <p>{selectedSubscriptionOffer.plan_version.billing_period === "BIWEEKLY" ? "Quinzenal" : "Mensal"} · {selectedSubscriptionOffer.plan_version.duration_months} mês(es) · {selectedSubscriptionOffer.plan_version.sessions_per_cycle} sessão(ões) por ciclo</p>}
+      {selectedSubscriptionOffer.contract_body_snapshot && <button className={styles.subscriptionContractTrigger} type="button" onClick={() => setOfferContractOpenFor(selectedSubscriptionOffer.id)}>Contrato</button>}
       {message && <p role="alert">{message}</p>}
       <div className={styles.planActions}>
         <button className={styles.subscriptionAction} type="button" disabled={acceptingSubscriptionOffer || (selectedSubscriptionOffer.plan_version?.model === "SESSION_BUNDLE_V1" && !selectedBundleOfferContract)} onClick={() => void acceptSubscriptionOffer(selectedSubscriptionOffer.id)}>{acceptingSubscriptionOffer ? "Assinando…" : "Assinar contrato"}</button>
