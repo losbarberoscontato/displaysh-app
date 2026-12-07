@@ -338,6 +338,29 @@
 .professionalName .chip { flex: 0 0 auto; font-size: .65rem; padding: .25rem .45rem; }
 .professionalWhatsapp { color: #3d493e; font-size: .82rem; font-weight: 700; overflow-wrap: anywhere; }
 .teamOperationModal { width: min(100%, 1040px); }
+.scheduleOccupancyModal { width: min(100%, 1280px); max-height: min(calc(100dvh - 32px), 900px); }
+.occupancyDescription { margin: 0; color: #647067; font-size: .85rem; }
+.occupancyDayTabs { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .35rem; margin: 0; padding: .35rem; border: 1px solid #e4e9e2; border-radius: 15px; background: #f7f8f5; }
+.occupancyDayTabs .tab, .occupancyDayTabs .tabActive { min-width: 0; padding: .55rem .4rem; text-align: center; }
+.occupancyTableWrap { min-width: 0; max-height: min(58vh, 580px); overflow: auto; border: 1px solid #e1e7e0; border-radius: 14px; background: #fff; }
+.occupancyTable { width: 100%; min-width: max-content; border-collapse: separate; border-spacing: 0; color: #303933; font-size: .78rem; }
+.occupancyTable th, .occupancyTable td { min-width: 170px; padding: .6rem .7rem; border-right: 1px solid #e9ede8; border-bottom: 1px solid #e9ede8; text-align: left; vertical-align: middle; }
+.occupancyTable th:first-child { min-width: 112px; width: 112px; }
+.occupancyTable thead th { position: sticky; z-index: 2; top: 0; background: #f3f6f1; color: #364139; font-weight: 850; }
+.occupancyTable thead th:first-child { left: 0; z-index: 4; }
+.occupancyTable tbody th { position: sticky; z-index: 1; left: 0; background: #f8faf7; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.occupancyTable thead th > span, .occupancyTable thead th > small { display: block; }
+.occupancyTable thead th > small { margin-top: .2rem; color: #758078; font-size: .68rem; font-weight: 600; }
+.occupancyTable tr > :last-child { border-right: 0; }
+.occupancyTable tbody tr:last-child > * { border-bottom: 0; }
+.occupancyOccupied { background: #f0f6ee; }
+.occupancyFree { background: #fff; }
+.occupancyProfessionals { display: grid; gap: .35rem; min-width: 145px; }
+.occupancyProfessional { display: grid; gap: .12rem; overflow-wrap: anywhere; }
+.occupancyProfessional strong { color: #2f4936; font-size: .76rem; }
+.occupancyProfessional small { color: #718076; font-size: .68rem; font-variant-numeric: tabular-nums; }
+.occupancyDash { color: #a0a8a0; }
+.occupancyEmpty { height: 90px; color: #748075; text-align: center !important; }
 .tabs.commissionTabs { min-height: 2.2rem; align-items: stretch; flex-wrap: wrap; overflow: visible; margin: .25rem 0 .8rem; padding-bottom: 0; }
 .commissionTabs .tab { display: flex; flex: 1 1 9rem; align-items: center; justify-content: center; min-width: 0; min-height: 2.2rem; padding: .42rem .65rem; font-size: .74rem; line-height: 1.2; text-align: center; white-space: normal; }
 .serviceCommissionPanel, .servicePaymentPanel, .serviceDefaultCommission { display: grid; gap: .65rem; padding: .9rem; border: 1px solid #e1e7e0; border-radius: 14px; background: #f8faf7; }
@@ -1107,6 +1130,11 @@ button.commissionRow:hover { border-color: #9ab297; background: #f8faf7; }
   .reconciliationModal .cashHeader { font-size: .68rem; }
 }
 @media (max-width: 680px) {
+  .scheduleOccupancyModal { width: min(100%, 680px); max-height: calc(100dvh - 20px); }
+  .occupancyDayTabs { gap: .2rem; padding: .25rem; }
+  .occupancyDayTabs .tab, .occupancyDayTabs .tabActive { padding: .52rem .2rem; font-size: .7rem; }
+  .occupancyTableWrap { max-height: 55dvh; }
+  .occupancyTable th, .occupancyTable td { padding: .5rem; }
   .customerToolbar { flex-wrap: wrap; align-items: stretch; }
   .customerToolbar > .customerFilters { width: 100%; }
   .customerToolbar > .customerFilters select { flex: 1 1 10rem; }
