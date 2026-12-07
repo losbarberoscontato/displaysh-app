@@ -201,6 +201,7 @@ export interface WorkIntervalRecord {
   ends_at: string;
   active: boolean;
   environment_id?: string | null;
+  service_ids?: string[] | null;
 }
 
 export interface AvailabilityExceptionRecord {

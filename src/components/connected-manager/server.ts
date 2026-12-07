@@ -231,7 +231,7 @@ export async function loadCustomersData() {
       .eq("accepts_subscription", true),
     supabase
       .from("work_intervals")
-      .select("id,organization_id,barber_id,weekday,starts_at,ends_at,active,environment_id")
+      .select("id,organization_id,barber_id,weekday,starts_at,ends_at,active,environment_id,service_ids")
       .eq("organization_id", organizationId)
       .eq("active", true)
       .order("weekday")

@@ -54,6 +54,8 @@ type BookingPlanChoice = { id: string; label: string; kind: "subscription" | "pr
 type BarberMode = "ANY" | "SPECIFIC" | "";
 type SubscriptionBookingContext = {
   plan_id: string;
+  scheduling_mode?: "FIXED" | "FREE";
+  available_from?: string;
   services: Array<{ id: string; name: string; description: string | null; price_cents: number; duration_minutes: number }>;
   barbers: PublicBarber[];
 };
@@ -217,6 +219,7 @@ function BookingContent() {
 
   const isBundleSubscriptionBooking = Boolean(subscriptionBundleSessionId && subscriptionSelections.length);
   const isSubscriptionBooking = Boolean((subscriptionSessionId || subscriptionBundleSessionId) && subscriptionSelections.length);
+  const isFreeSubscriptionBooking = Boolean(isSubscriptionBooking && subscriptionBookingContext?.scheduling_mode === "FREE");
   const subscriptionChoice = useMemo<CatalogChoice | null>(() => {
     const service = subscriptionBookingContext?.services[0];
     return service ? {
@@ -590,8 +593,11 @@ function BookingContent() {
   </div>;
   const organization = context.organization;
   const tenantSlug = slug;
-  const visibleDates = isBundleSubscriptionBooking
-    ? dates.filter((date) => date.slice(0, 7) === localToday(organization.timezone).slice(0, 7) && date >= localToday(organization.timezone))
+  const bookingToday = localToday(organization.timezone);
+  const visibleDates = isFreeSubscriptionBooking
+    ? dates.filter((date) => date.slice(0, 7) === bookingToday.slice(0, 7)
+      && date >= bookingToday
+      && date >= (subscriptionBookingContext?.available_from ?? bookingToday))
     : dates;
   const canContinue = step === 1
     ? Boolean(choice && (choice.kind !== "SERVICE" || (choice.offers?.length ?? 0) < 2 || selectedOffer))

@@ -1,4 +1,9 @@
 .stack { display: grid; gap: 1.25rem; }
+.scheduleServicePicker { grid-column: 1 / -1; display: grid; gap: .7rem; min-width: 0; margin: 0; padding: .85rem; border: 1px solid rgba(36, 42, 38, .14); border-radius: 12px; background: #f7f8f5; }
+.scheduleServicePicker legend { padding: 0 .25rem; color: #222823; font-weight: 800; }
+.scheduleServiceOptions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: .5rem; }
+.scheduleServiceOption { min-width: 0; padding: .55rem .65rem; border: 1px solid rgba(36, 42, 38, .12); border-radius: 9px; background: #fff; }
+.scheduleServiceSummary { display: block; margin-top: .25rem; color: #69716b; font-size: .74rem; white-space: normal; }
 .notice { padding: .75rem .9rem; border: 1px solid #ead9b8; border-radius: 12px; background: #fff7e7; color: #87571e; font-size: .82rem; line-height: 1.45; }
 .reportsLayout { gap: 1.5rem; }
 .reportsLayout > .tabs { padding: .35rem; border: 1px solid #e4e9e2; border-radius: 15px; background: #f7f8f5; }

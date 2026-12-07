@@ -381,6 +381,7 @@
 .activePlanStatusNeutral { background: #eef1ed; color: #59655e; }
 .activePlanActions { display: flex; align-items: center; gap: 6px; }
 .activePlanActions button, .activePlanIconLink { display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid var(--border, #d8d1c6); border-radius: 9px; background: var(--surface, #fff); color: var(--forest-900, #215f4d); cursor: pointer; text-decoration: none; }
+.activePlanActions .activePlanBookingButton { display: inline-flex; width: auto; min-height: 36px; height: auto; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; font: inherit; font-size: 11px; font-weight: 750; white-space: nowrap; }
 .activePlanIconLink:focus-visible { outline: 3px solid color-mix(in srgb, var(--forest-900, #215f4d) 32%, transparent); outline-offset: 2px; }
 .activePlanActions button:disabled { color: #8d9690; cursor: not-allowed; opacity: .58; }
 .activePlanContract { padding: 14px; border: 1px solid var(--border, #ded8cc); border-radius: 12px; background: var(--surface, #fff); }

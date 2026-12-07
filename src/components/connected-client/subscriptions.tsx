@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { CalendarClock, CalendarDays, CalendarPlus, CircleDollarSign, FileText, ReceiptText, XCircle } from "lucide-react";
 import { useConnectedClient } from "./context";
 import { localToday } from "./format";
@@ -190,6 +191,7 @@ const paymentMethodLabel: Record<string, string> = {
 };
 export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab = "financeiro" }: { view?: SubscriptionView; itemId?: string; initialTab?: ActivePlanTab }) {
   const { context, customer, user } = useConnectedClient();
+  const router = useRouter();
   const [rows, setRows] = useState<Row[]>([]);
   const [cycles, setCycles] = useState<Cycle[]>([]);
   const [bundleContracts, setBundleContracts] = useState<BundleContract[]>([]);
@@ -937,6 +939,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     const isBundle = row.plan_version?.model === "SESSION_BUNDLE_V1";
     const contract = bundleContracts.find((item) => item.subscription_id === row.id);
     const today = context ? localToday(context.organization.timezone) : new Date().toISOString().slice(0, 10);
+    const currentMonth = today.slice(0, 7);
     const timezone = context?.organization.timezone ?? "UTC";
     const bundleRows = bundleSessions.filter((item) => item.subscription_id === row.id).sort((a, b) => a.session_number - b.session_number);
     const installmentRows = bundleInstallments.filter((item) => item.subscription_id === row.id).sort((a, b) => a.installment_number - b.installment_number);
@@ -985,11 +988,17 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
           status: sessionStatusLabel(session.status),
           tone: sessionTone(session.status),
           scheduled: session.status === "SCHEDULED",
+          showBookAction: (acceptedActivePlan || managerCanceledBundle) && session.status === "AVAILABLE"
+            && contract?.scheduling_mode === "FREE",
           bookable: (acceptedActivePlan || managerCanceledBundle) && session.status === "AVAILABLE"
             && contract?.scheduling_mode === "FREE"
-            && session.release_on <= today
-            && Boolean(contract.first_session_date && contract.first_session_date <= today)
+            && session.release_on.slice(0, 7) === currentMonth
             && !bundleOverdue,
+          bookingBlockedReason: bundleOverdue
+            ? "Há uma parcela vencida. Regularize para agendar."
+            : session.release_on.slice(0, 7) !== currentMonth
+              ? "Esta sessão pertence a outro mês."
+              : null,
           model: "bundle" as const,
         }))
       : cycleRows.flatMap((cycle) => cycle.sessions.map((session) => ({
@@ -1003,7 +1012,16 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
             : sessionStatusLabel(session.status),
           tone: session.appointment?.status === "CONFIRMED" ? "#2872ad" : sessionTone(session.status),
           scheduled: session.status === "SCHEDULED",
-          bookable: acceptedActivePlan && session.status === "AVAILABLE" && !legacyOverdue,
+          showBookAction: acceptedActivePlan && session.status === "AVAILABLE" && row.plan_version?.scheduling_mode === "FREE",
+          bookable: acceptedActivePlan && session.status === "AVAILABLE"
+            && row.plan_version?.scheduling_mode === "FREE"
+            && cycle.starts_on.slice(0, 7) === currentMonth
+            && !legacyOverdue,
+          bookingBlockedReason: legacyOverdue
+            ? "Há uma parcela vencida. Regularize para agendar."
+            : cycle.starts_on.slice(0, 7) !== currentMonth
+              ? "Esta sessão pertence a outro mês."
+              : null,
           model: "legacy" as const,
         })));
 
@@ -1048,13 +1066,20 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
                 <td>{String(item.number).padStart(2, "0")}</td><td>{formatDateTime(item.date, timezone)}</td><td>{item.professional}</td>
                 <td><span className={styles.activePlanStatus} style={{ color: item.tone, background: `${item.tone}18` }}>{item.status}</span></td>
                 <td><div className={styles.activePlanActions}>
-                  {item.bookable && <Link className={styles.activePlanIconLink} href={(() => {
-                    const query = new URLSearchParams(item.model === "bundle"
-                      ? { subscriptionBundleSession: item.id }
-                      : { subscriptionSession: item.id });
-                    if (context?.organization.slug) query.set("barbearia", context.organization.slug);
-                    return `/cliente/agendar?${query.toString()}`;
-                  })()} aria-label={`Agendar sessão ${item.number}`} title="Agendar sessão"><CalendarPlus size={17} aria-hidden="true" /></Link>}
+                  {item.showBookAction && <button
+                    className={styles.activePlanBookingButton}
+                    type="button"
+                    disabled={!item.bookable}
+                    aria-label={`Agendar sessão ${item.number}${item.bookingBlockedReason ? `. ${item.bookingBlockedReason}` : ""}`}
+                    title={item.bookingBlockedReason ?? "Agendar sessão"}
+                    onClick={() => {
+                      const query = new URLSearchParams(item.model === "bundle"
+                        ? { subscriptionBundleSession: item.id }
+                        : { subscriptionSession: item.id });
+                      if (context?.organization.slug) query.set("barbearia", context.organization.slug);
+                      router.push(`/cliente/agendar?${query.toString()}`);
+                    }}
+                  ><CalendarPlus size={17} aria-hidden="true" /><span>Agendar</span></button>}
                   {item.scheduled && acceptedActivePlan && <>
                     <button type="button" aria-label={`Cancelar sessão ${item.number}`} title="Cancelar sessão" onClick={() => { setMessage(""); setSessionCancellationDraft({ sessionId: item.id, model: item.model, reason: "" }); }}><XCircle size={17} aria-hidden="true" /></button>
                     {item.model === "bundle" ? <button type="button" aria-label={`Reagendar sessão ${item.number}`} title="Reagendar sessão" onClick={() => {
@@ -1183,14 +1208,14 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
             <div style={{ display: "flex", flexWrap: "wrap", gap: ".5rem" }}>
               {sessions.map((session) => {
                 const title = `Sessão ${String(session.session_number).padStart(2, "0")}`;
-                const released = Boolean(contract?.first_session_date && session.release_on <= today && contract.first_session_date <= today);
-                if (session.status === "AVAILABLE" && released && !overdue && contract?.scheduling_mode === "FREE") {
+                const availableThisMonth = session.release_on.slice(0, 7) === today.slice(0, 7);
+                if (session.status === "AVAILABLE" && availableThisMonth && !overdue && contract?.scheduling_mode === "FREE") {
                   const query = new URLSearchParams({ subscriptionBundleSession: session.id });
                   if (context?.organization.slug) query.set("barbearia", context.organization.slug);
                   return <Link className={styles.subscriptionAction} key={session.id} href={`/cliente/agendar?${query.toString()}`} aria-label={`Agendar ${title}`}>{title} · Agendar</Link>;
                 }
                 if (session.status === "SCHEDULED") return <button className={styles.subscriptionSecondary} type="button" key={session.id} onClick={() => setSessionCancellationDraft({ sessionId: session.id, model: "bundle", reason: "" })}>{title} · {session.scheduled_for ? new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: context?.organization.timezone }).format(new Date(session.scheduled_for)) : "Agendada"} · Cancelar</button>;
-                const label = session.status === "COMPLETED" ? "Concluída" : session.status === "CONSUMED" ? "Consumida" : session.status === "CANCELED" ? "Cancelada" : released ? (overdue ? "Bloqueada por atraso" : "Disponível") : `Libera em ${formatDate(session.release_on)}`;
+                const label = session.status === "COMPLETED" ? "Concluída" : session.status === "CONSUMED" ? "Consumida" : session.status === "CANCELED" ? "Cancelada" : overdue ? "Bloqueada por atraso" : availableThisMonth ? "Disponível" : `Disponível em ${formatDate(session.release_on)}`;
                 return <span key={session.id} className={styles.subscriptionSecondary}>{title} · {label}</span>;
               })}
             </div>

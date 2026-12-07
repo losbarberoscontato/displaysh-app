@@ -9,12 +9,13 @@ import { localDateTimeToIso } from "@/components/connected-manager/format";
 import type { BarberAppContext } from "./types";
 import styles from "./barber.module.css";
 
-type Interval = { id: string; weekday: number; starts_at: string; ends_at: string; environment_id: string | null };
+type Interval = { id: string; weekday: number; starts_at: string; ends_at: string; environment_id: string | null; service_ids: string[] | null };
 type AvailableSlot = { starts_at: string; ends_at: string };
 type Environment = { id: string; name: string; location_id: string };
+type AvailableService = { id: string; name: string };
 type Exception = { id: string; kind: "UNAVAILABLE" | "AVAILABLE_OVERRIDE"; service_period: string; reason: string | null };
 type ChangeMessage = { id: string; message: string; created_at: string; details: { actor_role?: string } };
-type ScheduleData = { barber_id: string; timezone: string; intervals: Interval[]; environments: Environment[]; exceptions: Exception[]; messages: ChangeMessage[] };
+type ScheduleData = { barber_id: string; timezone: string; intervals: Interval[]; services: AvailableService[]; environments: Environment[]; exceptions: Exception[]; messages: ChangeMessage[] };
 export type ScheduleSection = "overview" | "historico" | "nova-folga";
 
 function scheduleMutationError(message: string) {
@@ -22,6 +23,7 @@ function scheduleMutationError(message: string) {
   if (/exception period has future appointments and cannot be changed/i.test(message)) return "Há um atendimento no período selecionado. A folga não pode ser excluída.";
   if (/future appointments|cannot be changed|cannot be blocked/i.test(message)) return "Há um atendimento agendado nesse horário. Reagende ou cancele antes de alterar a escala.";
   if (/no active agenda environment|select an active agenda environment/i.test(message)) return "Escolha um ambiente ativo para esta escala.";
+  if (/select at least one service|schedule services must be active/i.test(message)) return "Selecione apenas serviços habilitados para seu perfil.";
   if (/environment already has a work interval/i.test(message)) return "Este horário acabou de ser ocupado por outro profissional nesta sala. Escolha outro horário disponível.";
   if (/barber already has a work interval/i.test(message)) return "Você já possui um horário cadastrado neste período.";
   return message;
@@ -116,6 +118,7 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
   const [availableSlots, setAvailableSlots] = useState<AvailableSlot[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
+  const [selectedServiceIds, setSelectedServiceIds] = useState<string[]>([]);
   const slotRequestId = useRef(0);
   const batchRequestId = useRef<string | null>(null);
   const [environmentId, setEnvironmentId] = useState("");
@@ -240,6 +243,7 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
     setEditorDay(day);
     setEnvironmentId("");
     setSelectedSlots([]);
+    setSelectedServiceIds([]);
     void refreshSlots(day, "");
   }
 
@@ -248,6 +252,7 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
     slotRequestId.current += 1;
     setEditorDay(null);
     setSelectedSlots([]);
+    setSelectedServiceIds([]);
     setAvailableSlots([]);
     setLoadingSlots(false);
   }
@@ -258,6 +263,11 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
     const slots = availableSlots.filter((slot) => selectedSlots.includes(slot.starts_at.slice(0, 5)));
     if (!slots.length || slots.length !== selectedSlots.length) {
       setMessage("Selecione um ou mais horários ainda disponíveis para esta sala.");
+      return;
+    }
+    const serviceIds = selectedServiceIds.filter((serviceId) => schedule?.services.some((service) => service.id === serviceId));
+    if (!serviceIds.length || serviceIds.length !== selectedServiceIds.length) {
+      setMessage("Selecione ao menos um serviço habilitado para seu perfil.");
       return;
     }
     setSaving(true);
@@ -274,6 +284,7 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
         p_environment_id: environmentId,
         p_start_times: slots.map((slot) => slot.starts_at.slice(0, 5)),
         p_request_id: requestId,
+        p_service_ids: serviceIds,
       });
       if (error) throw new Error(scheduleMutationError(error.message));
       const result = data && typeof data === "object" ? data as { message?: unknown } : null;
@@ -388,22 +399,32 @@ export function BarberSchedule({ context, section = "overview" }: { context: Bar
                           })}
                         </div> : <p className={styles.muted}>Não há blocos de uma hora livres nesta sala para este dia.</p>}
                       </div>
+                      {environmentId && selectedSlots.length > 0 && <div className={`${styles.scheduleSlotPicker} ${styles.scheduleServicePicker}`}>
+                        <p id={`schedule-service-label-${day}`} className={styles.scheduleSlotPickerTitle}>Serviços Disponíveis <small>(marque um ou mais)</small></p>
+                        {schedule?.services.length ? <div className={styles.scheduleSlotOptions} role="group" aria-labelledby={`schedule-service-label-${day}`}>
+                          {schedule.services.map((service) => <label className={`${styles.scheduleSlotOption} ${selectedServiceIds.includes(service.id) ? styles.scheduleSlotOptionSelected : ""}`} key={service.id}>
+                            <input type="checkbox" checked={selectedServiceIds.includes(service.id)} disabled={saving} onChange={(event) => { const checked = event.currentTarget.checked; batchRequestId.current = null; setSelectedServiceIds((current) => checked ? [...current, service.id] : current.filter((id) => id !== service.id)); }} />
+                            <span>{service.name}</span>
+                          </label>)}
+                        </div> : <p className={styles.muted}>Nenhum serviço habilitado para seu perfil. Peça ao gestor para habilitar serviços primeiro.</p>}
+                      </div>}
                     </div>
                     {!environments.length && <p className={styles.muted}>Não há ambientes ativos disponíveis para esta unidade.</p>}
                     <div className={styles.formActions}>
                       <button className={`${styles.button} ${styles.secondary}`} type="button" disabled={saving} onClick={closeIntervalEditor}>Cancelar</button>
-                      <button className={styles.button} disabled={saving || loadingSlots || !environments.length || !environmentId || selectedSlots.length === 0}>{saving ? "Salvando…" : "Adicionar horários"}</button>
+                      <button className={styles.button} disabled={saving || loadingSlots || !environments.length || !environmentId || selectedSlots.length === 0 || selectedServiceIds.length === 0}>{saving ? "Salvando…" : "Adicionar horários"}</button>
                     </div>
                   </form> : <button className={`${styles.button} ${styles.secondary} ${styles.scheduleAddButton}`} type="button" aria-label={`Adicionar horário para ${label}`} title="Adicionar horário" onClick={() => openAdd(day)}><Plus size={20} /></button>}
                   {items.length ? <div className={styles.scheduleTableWrap}>
                     <table className={styles.scheduleTable} aria-label={`Horários de ${label}`}>
-                      <thead><tr><th scope="col">Horário</th><th scope="col">Ambiente</th><th scope="col" aria-label="Ações" /></tr></thead>
+                      <thead><tr><th scope="col">Horário</th><th scope="col">Ambiente</th><th scope="col">Serviços disponíveis</th><th scope="col" aria-label="Ações" /></tr></thead>
                       <tbody>{items.map((item) => {
                         const environment = environments.find((entry) => entry.id === item.environment_id);
                         const intervalLabel = `${item.starts_at.slice(0, 5)}–${item.ends_at.slice(0, 5)}`;
                         return <tr key={item.id}>
                           <td>{intervalLabel}</td>
                           <td>{environment?.name ?? "Não identificado"}</td>
+                          <td>{item.service_ids == null ? "Todos os serviços habilitados" : item.service_ids.map((id) => schedule?.services.find((service) => service.id === id)?.name).filter(Boolean).join(", ") || "Nenhum serviço habilitado"}</td>
                           <td><div className={styles.scheduleTableActions}>
                             <button className={`${styles.button} ${styles.scheduleIconButton} ${styles.scheduleDeleteButton}`} type="button" aria-label={`Excluir horário ${intervalLabel}`} title="Excluir horário" disabled={saving} onClick={() => setPendingDelete(item)}><Trash2 size={17} /></button>
                           </div></td>
