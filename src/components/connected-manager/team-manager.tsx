@@ -19,6 +19,15 @@ import { showManagerError } from "@/components/manager-error-dialog";
 
 type TeamData = AwaitedReturn<typeof loadTeamData>;
 type Props = Omit<TeamData, "financialAccounts" | "barberAccountPermissions" | "managerUserId" | "environments" | "projectsModuleEnabled"> & Partial<Pick<TeamData, "financialAccounts" | "barberAccountPermissions" | "projectsModuleEnabled">> & { managerUserId?: string; environments?: TeamData["environments"]; productKey?: ProductKey };
+
+function scheduleMinutes(time: string): number {
+  const [hours, minutes] = time.split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+function formatScheduleMinutes(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
 type ProfessionalFilter = "ACTIVE" | "INACTIVE";
 type OperationForm = "SCHEDULE" | "EXCEPTION" | null;
 type CommissionPaymentFrequency = "PER_SERVICE" | "WEEKLY" | "BIWEEKLY" | "MONTHLY";
@@ -76,6 +85,11 @@ export function TeamManager(props: Props) {
   const [scheduleServiceIds, setScheduleServiceIds] = useState<string[]>([]);
   const [activeOperationForm, setActiveOperationForm] = useState<OperationForm>(null);
   const [operationOpen, setOperationOpen] = useState(false);
+  const [scheduleOccupancyOpen, setScheduleOccupancyOpen] = useState(false);
+  const [scheduleOccupancyWeekday, setScheduleOccupancyWeekday] = useState(() =>
+    props.workIntervals.find((interval) => interval.active
+      && props.barbers.some((barber) => barber.id === interval.barber_id && barber.active))?.weekday ?? 0,
+  );
   const [parallelScheduleSaving, setParallelScheduleSaving] = useState(false);
   const [servicesOpen, setServicesOpen] = useState(false);
   const [commissionTab, setCommissionTab] = useState<CommissionTab>("SERVICES");
@@ -194,8 +208,14 @@ export function TeamManager(props: Props) {
     selectBarber(barberId);
     setActiveOperationForm(null);
     setScheduleServiceIds([]);
+    setScheduleOccupancyOpen(false);
     setOperationOpen(true);
     setServicesOpen(false);
+  }
+
+  function closeScale() {
+    setScheduleOccupancyOpen(false);
+    setOperationOpen(false);
   }
 
   function openServices(barberId: string) {
@@ -242,6 +262,7 @@ export function TeamManager(props: Props) {
     setSubscriptionPlanDrafts(nextPlanDrafts);
     setCommissionTab("SERVICES");
     setServicesOpen(true);
+    setScheduleOccupancyOpen(false);
     setOperationOpen(false);
     setActiveOperationForm(null);
   }
@@ -478,6 +499,63 @@ export function TeamManager(props: Props) {
       && other.weekday === interval.weekday
       && timeIntervalsOverlap(interval.starts_at, interval.ends_at, other.starts_at, other.ends_at))
     .map((other) => ({ interval, other })));
+  const activeOccupancyBarbers = new Map(props.barbers
+    .filter((barber) => barber.active)
+    .map((barber) => [barber.id, barber.display_name] as const));
+  const occupancyEnvironments = [...(props.environments ?? [])]
+    .filter((environment) => environment.active)
+    .sort((left, right) => {
+      const leftLocation = props.locations.find((location) => location.id === left.location_id)?.name ?? "";
+      const rightLocation = props.locations.find((location) => location.id === right.location_id)?.name ?? "";
+      return leftLocation.localeCompare(rightLocation, "pt-BR")
+        || left.sort_order - right.sort_order
+        || left.name.localeCompare(right.name, "pt-BR");
+    });
+  const occupancyEnvironmentIds = new Set(occupancyEnvironments.map((environment) => environment.id));
+  const occupancyIntervals = props.workIntervals
+    .filter((interval) => interval.active
+      && typeof interval.environment_id === "string"
+      && occupancyEnvironmentIds.has(interval.environment_id)
+      && activeOccupancyBarbers.has(interval.barber_id))
+    .map((interval) => ({
+      ...interval,
+      professionalName: activeOccupancyBarbers.get(interval.barber_id) ?? "Profissional",
+    }));
+  const occupancyDayIntervals = occupancyIntervals.filter((interval) => interval.weekday === scheduleOccupancyWeekday);
+  const occupancyBoundaries = [...new Set(occupancyDayIntervals.flatMap((interval) => [
+    scheduleMinutes(interval.starts_at), scheduleMinutes(interval.ends_at),
+  ]))].sort((left, right) => left - right);
+  const occupancyRows = occupancyBoundaries.slice(0, -1).map((start, index) => ({
+    start,
+    end: occupancyBoundaries[index + 1],
+  })).filter((row) => row.end > row.start);
+  const occupancyRunsByEnvironment = new Map<string, Map<number, {
+    rowSpan: number;
+    intervals: typeof occupancyDayIntervals;
+  }>>();
+  for (const environment of occupancyEnvironments) {
+    const runs = new Map<number, { rowSpan: number; intervals: typeof occupancyDayIntervals }>();
+    let rowIndex = 0;
+    while (rowIndex < occupancyRows.length) {
+      const row = occupancyRows[rowIndex];
+      const findOccupants = (segment: typeof row) => occupancyDayIntervals
+        .filter((interval) => interval.environment_id === environment.id
+          && scheduleMinutes(interval.starts_at) <= segment.start
+          && scheduleMinutes(interval.ends_at) >= segment.end)
+        .sort((left, right) => left.professionalName.localeCompare(right.professionalName, "pt-BR"));
+      const occupants = findOccupants(row);
+      const occupantKey = occupants.map((interval) => interval.id).join("|");
+      let nextRowIndex = rowIndex + 1;
+      while (nextRowIndex < occupancyRows.length) {
+        const nextOccupants = findOccupants(occupancyRows[nextRowIndex]);
+        if (nextOccupants.map((interval) => interval.id).join("|") !== occupantKey) break;
+        nextRowIndex += 1;
+      }
+      runs.set(rowIndex, { rowSpan: nextRowIndex - rowIndex, intervals: occupants });
+      rowIndex = nextRowIndex;
+    }
+    occupancyRunsByEnvironment.set(environment.id, runs);
+  }
   const serviceGroups = ([
     ["CLIENT", "Cliente"],
     ["HIDDEN", "Gestão"],
@@ -520,23 +598,47 @@ export function TeamManager(props: Props) {
       })}</div>}
     </Panel>
 
-    {operationOpen && selectedBarber && <div className="modal-layer" role="presentation">
-      <button className="modal-layer__backdrop" type="button" aria-label="Fechar configurações" onClick={() => setOperationOpen(false)} />
+    {operationOpen && selectedBarber && !scheduleOccupancyOpen && <div className="modal-layer" role="presentation">
+      <button className="modal-layer__backdrop" type="button" aria-label="Fechar configurações" onClick={closeScale} />
       <section className={`form-modal ${styles.teamOperationModal}`} role="dialog" aria-modal="true" aria-label={`Escala de ${selectedBarber.display_name}`}>
-        <div className="form-modal__head"><span><small>Configuração do profissional</small><strong>Escala e exceções</strong></span><button type="button" className="icon-button" onClick={() => setOperationOpen(false)} aria-label="Fechar"><X size={19} /></button></div>
+        <div className="form-modal__head"><span><small>Configuração do profissional</small><strong>Escala e exceções</strong></span><button type="button" className="icon-button" onClick={closeScale} aria-label="Fechar"><X size={19} /></button></div>
         <div className="form-modal__body">
           <p className={styles.operationDescription}>{selectedBarber.display_name}</p>
           {message && <ActionMessage message={message} tone="info" />}
           <Field label="Escala"><label className={styles.check}><input type="checkbox" checked={Boolean(selectedBarber.allow_parallel_environment_appointments)} disabled={parallelScheduleSaving} onChange={(event) => void setParallelEnvironmentAppointments(event.currentTarget.checked)} />Permitir profissional atender mais de um cliente no mesmo horário?</label><small>Em ambientes diferentes, cada atendimento precisa de um ambiente livre. No mesmo ambiente, o limite configurado em Configurações também precisa permitir a capacidade.</small></Field>
-          <div className={styles.toolbarGroup}><button className={`${styles.button} ${activeOperationForm === "SCHEDULE" ? "" : styles.buttonSoft}`} type="button" onClick={() => { setScheduleServiceIds([]); setActiveOperationForm((value) => value === "SCHEDULE" ? null : "SCHEDULE"); }}>Adicionar horário</button><button className={`${styles.button} ${activeOperationForm === "EXCEPTION" ? "" : styles.buttonSoft}`} type="button" onClick={() => setActiveOperationForm((value) => value === "EXCEPTION" ? null : "EXCEPTION")}>Adicionar folga/exceção</button></div>
-          {activeOperationForm === "SCHEDULE" && <form className={styles.form} onSubmit={addInterval}><Field label="Ambiente"><select name="environment_id" required defaultValue=""><option value="">Selecione um ambiente</option>{allowedScheduleEnvironments.map((environment) => <option value={environment.id} key={environment.id}>{environment.sort_order}º · {environment.name}</option>)}</select>{allowedScheduleEnvironments.length === 0 && <small className={styles.muted}>Nenhum ambiente livre neste dia e horário.</small>}</Field><Field label="Dia"><select name="weekday" value={scheduleWeekday} onChange={(event) => setScheduleWeekday(event.target.value)}>{weekDays.map((day, index) => <option value={index} key={day}>{day}</option>)}</select></Field><Field label="Início"><input type="time" name="starts_at" required value={scheduleStartsAt} onChange={(event) => setScheduleStartsAt(event.target.value)} /></Field><Field label="Fim"><input type="time" name="ends_at" required value={scheduleEndsAt} onChange={(event) => setScheduleEndsAt(event.target.value)} /></Field><fieldset className={styles.scheduleServicePicker}><legend>Serviços Disponíveis</legend><p className={styles.muted}>Escolha entre os serviços habilitados no modal Serviços.</p>{availableScheduleServices.length ? <div className={styles.scheduleServiceOptions} role="group" aria-label="Serviços disponíveis neste intervalo">{availableScheduleServices.map((service) => <label className={`${styles.check} ${styles.scheduleServiceOption}`} key={service.id}><input type="checkbox" name="service_ids" value={service.id} checked={scheduleServiceIds.includes(service.id)} onChange={(event) => setScheduleServiceIds((current) => event.currentTarget.checked ? [...current, service.id] : current.filter((id) => id !== service.id))} />{service.name}</label>)}</div> : <p className={styles.muted}>Nenhum serviço está habilitado para este profissional. Configure serviços primeiro.</p>}</fieldset><div className={styles.toolbarGroup}><button className={styles.button} disabled={allowedScheduleEnvironments.length === 0 || availableScheduleServices.length === 0 || scheduleServiceIds.length === 0}>Adicionar</button></div></form>}
+          <div className={styles.toolbarGroup}><button className={`${styles.button} ${activeOperationForm === "SCHEDULE" ? "" : styles.buttonSoft}`} type="button" onClick={() => { setScheduleServiceIds([]); setActiveOperationForm((value) => value === "SCHEDULE" ? null : "SCHEDULE"); }}>Adicionar horário</button><button className={`${styles.button} ${activeOperationForm === "EXCEPTION" ? "" : styles.buttonSoft}`} type="button" onClick={() => setActiveOperationForm((value) => value === "EXCEPTION" ? null : "EXCEPTION")}>Adicionar folga/exceção</button><button className={`${styles.button} ${styles.buttonSoft}`} type="button" onClick={() => setScheduleOccupancyOpen(true)}>Ocupação da Agenda</button></div>
+          {activeOperationForm === "SCHEDULE" && <form className={styles.form} onSubmit={addInterval}><Field label="Ambiente"><select name="environment_id" required defaultValue=""><option value="">Selecione um ambiente</option>{allowedScheduleEnvironments.map((environment) => <option value={environment.id} key={environment.id}>{environment.sort_order}º · {environment.name}</option>)}</select>{allowedScheduleEnvironments.length === 0 && <small className={styles.muted}>Nenhum ambiente livre neste dia e horário.</small>}</Field><Field label="Dia"><select name="weekday" value={scheduleWeekday} onChange={(event) => setScheduleWeekday(event.target.value)}>{weekDays.map((day, index) => <option value={index} key={day}>{day}</option>)}</select></Field><Field label="Início"><input type="time" name="starts_at" required value={scheduleStartsAt} onChange={(event) => setScheduleStartsAt(event.target.value)} /></Field><Field label="Fim"><input type="time" name="ends_at" required value={scheduleEndsAt} onChange={(event) => setScheduleEndsAt(event.target.value)} /></Field><fieldset className={styles.scheduleServicePicker}><legend>Serviços Disponíveis</legend><p className={styles.muted}>Escolha entre os serviços habilitados no modal Serviços.</p>{availableScheduleServices.length ? <div className={styles.scheduleServiceOptions} role="group" aria-label="Serviços disponíveis neste intervalo">{availableScheduleServices.map((service) => <label className={`${styles.check} ${styles.scheduleServiceOption}`} key={service.id}><input type="checkbox" name="service_ids" value={service.id} checked={scheduleServiceIds.includes(service.id)} onChange={(event) => { const checked = event.currentTarget.checked; setScheduleServiceIds((current) => checked ? [...current, service.id] : current.filter((id) => id !== service.id)); }} />{service.name}</label>)}</div> : <p className={styles.muted}>Nenhum serviço está habilitado para este profissional. Configure serviços primeiro.</p>}</fieldset><div className={styles.toolbarGroup}><button className={styles.button} disabled={allowedScheduleEnvironments.length === 0 || availableScheduleServices.length === 0 || scheduleServiceIds.length === 0}>Adicionar</button></div></form>}
           {activeOperationForm === "EXCEPTION" && <form className={styles.form} onSubmit={addException}><Field label="Tipo"><select name="kind" value={exceptionKind} onChange={(event) => setExceptionKind(event.target.value)}><option value="UNAVAILABLE">Indisponível / folga</option><option value="AVAILABLE_OVERRIDE">Disponível em exceção</option></select></Field>{exceptionKind === "AVAILABLE_OVERRIDE" && <Field label="Ambiente"><select name="environment_id" required defaultValue=""><option value="">Selecione um ambiente</option>{scheduleEnvironments.map((environment) => <option value={environment.id} key={environment.id}>{environment.sort_order}º · {environment.name}</option>)}</select></Field>}<Field label="Motivo"><input name="reason" required /></Field><Field label="Início"><input type="datetime-local" name="start" required /></Field><Field label="Fim"><input type="datetime-local" name="end" required /></Field><button className={styles.button}>Adicionar exceção</button></form>}
           <div className={styles.grid}>
             <section className={styles.span12}><h3>Escala semanal</h3>{existingRoomScheduleConflicts.map(({ interval, other }) => <ActionMessage key={`${interval.id}:${other.id}`} tone="error" message={`Conflito com ${props.barbers.find((barber) => barber.id === other.barber_id)?.display_name ?? "outro profissional"}: ${weekDays[interval.weekday]}, ${interval.starts_at.slice(0, 5)}–${interval.ends_at.slice(0, 5)} e ${other.starts_at.slice(0, 5)}–${other.ends_at.slice(0, 5)} na mesma sala. Remova ou ajuste uma das faixas.`} />)}<div className={styles.schedule}>{weekDays.map((day, index) => <div className={styles.day} key={day}><strong>{day}</strong>{intervals.filter((item) => item.weekday === index).map((item) => { const serviceNames = item.service_ids == null ? "Todos os serviços habilitados" : item.service_ids.map((id) => props.services.find((service) => service.id === id)?.name).filter(Boolean).join(", ") || "Nenhum serviço habilitado"; return <span key={item.id}>{item.starts_at.slice(0, 5)}–{item.ends_at.slice(0, 5)} · {scheduleEnvironments.find((environment) => environment.id === item.environment_id)?.name ?? "Ambiente pendente"}<small className={styles.scheduleServiceSummary}>Serviços: {serviceNames}</small> <button aria-label="Remover intervalo" type="button" onClick={() => removeInterval(item.id)}>×</button></span>; })}</div>)}</div></section>
             <section className={styles.span12}><h3>Exceções</h3>{exceptions.length ? <div className={styles.list}>{exceptions.map((item) => <article className={styles.row} key={item.id}><span className={styles.rowTitle}><strong>{item.kind === "UNAVAILABLE" ? "Indisponível" : "Disponível"}</strong><small>{item.reason ?? "Sem motivo"}</small></span><span>{formatRange(item.service_period)}</span><span /><span /><span className={styles.rowActions}><button className={`${styles.button} ${styles.buttonDanger} ${styles.buttonSmall}`} type="button" onClick={() => removeException(item.id)}>Remover</button></span></article>)}</div> : <span className={styles.muted}>Nenhuma folga ou exceção cadastrada.</span>}</section>
           </div>
         </div>
-        <div className="form-modal__footer"><button className="button button--ghost" type="button" onClick={() => setOperationOpen(false)}>Fechar</button></div>
+        <div className="form-modal__footer"><button className="button button--ghost" type="button" onClick={closeScale}>Fechar</button></div>
+      </section>
+    </div>}
+
+    {scheduleOccupancyOpen && selectedBarber && <div className="modal-layer" role="presentation">
+      <button className="modal-layer__backdrop" type="button" aria-label="Fechar ocupação da agenda" onClick={() => setScheduleOccupancyOpen(false)} />
+      <section className={`form-modal ${styles.teamOperationModal} ${styles.scheduleOccupancyModal}`} role="dialog" aria-modal="true" aria-label="Ocupação da Agenda">
+        <div className="form-modal__head"><span><small>Quadro geral</small><strong>Ocupação da Agenda</strong></span><button type="button" className="icon-button" onClick={() => setScheduleOccupancyOpen(false)} aria-label="Fechar"><X size={19} /></button></div>
+        <div className="form-modal__body">
+          <p className={styles.occupancyDescription}>Veja os profissionais escalados por ambiente e dia da semana.</p>
+          <div className={`${styles.tabs} ${styles.occupancyDayTabs}`} role="group" aria-label="Dia da semana">
+            {weekDays.map((day, index) => <button key={day} type="button" aria-pressed={scheduleOccupancyWeekday === index} className={scheduleOccupancyWeekday === index ? styles.tabActive : styles.tab} onClick={() => setScheduleOccupancyWeekday(index)}>{day}</button>)}
+          </div>
+          {!occupancyEnvironments.length ? <EmptyState title="Nenhum ambiente cadastrado">Cadastre um ambiente ativo para montar o quadro de ocupação.</EmptyState> : <div className={styles.occupancyTableWrap}>
+            <table className={styles.occupancyTable} aria-label={`Ocupação da agenda de ${weekDays[scheduleOccupancyWeekday]}`}>
+              <thead><tr><th scope="col">Horário</th>{occupancyEnvironments.map((environment) => <th scope="col" key={environment.id}><span>{environment.name}</span><small>{props.locations.find((location) => location.id === environment.location_id)?.name ?? "Unidade"}</small></th>)}</tr></thead>
+              {occupancyRows.length ? <tbody>{occupancyRows.map((row, rowIndex) => <tr key={`${row.start}-${row.end}`}><th scope="row">{formatScheduleMinutes(row.start)}–{formatScheduleMinutes(row.end)}</th>{occupancyEnvironments.map((environment) => {
+                const run = occupancyRunsByEnvironment.get(environment.id)?.get(rowIndex);
+                if (!run) return null;
+                return <td className={run.intervals.length ? styles.occupancyOccupied : styles.occupancyFree} key={environment.id} rowSpan={run.rowSpan}>{run.intervals.length ? <div className={styles.occupancyProfessionals}>{run.intervals.map((interval) => <span className={styles.occupancyProfessional} key={interval.id}><strong>{interval.professionalName}</strong><small>{interval.starts_at.slice(0, 5)}–{interval.ends_at.slice(0, 5)}</small></span>)}</div> : <span className={styles.occupancyDash}>—</span>}</td>;
+              })}</tr>)}</tbody> : <tbody><tr><td className={styles.occupancyEmpty} colSpan={occupancyEnvironments.length + 1}>Nenhuma escala cadastrada neste dia.</td></tr></tbody>}
+            </table>
+          </div>}
+        </div>
+        <div className="form-modal__footer"><button className="button button--ghost" type="button" onClick={() => setScheduleOccupancyOpen(false)}>Voltar à escala</button></div>
       </section>
     </div>}
 
