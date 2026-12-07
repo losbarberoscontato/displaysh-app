@@ -125,6 +125,18 @@ function dateInTimezone(date: Date, timezone: string): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+function appointmentIsAfterLocalDate(
+  servicePeriod: string | null,
+  fallbackStartsAt: string | null,
+  timezone: string,
+  date: string,
+) {
+  const start = servicePeriod ? parsePostgresRange(servicePeriod)?.start : null;
+  const fallback = !start && fallbackStartsAt ? new Date(fallbackStartsAt) : null;
+  const startsAt = start ?? (fallback && !Number.isNaN(fallback.valueOf()) ? fallback : null);
+  return Boolean(startsAt && dateInTimezone(startsAt, timezone) > date);
+}
+
 function weekdayForDate(date: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date);
   if (!match) return null;
@@ -267,6 +279,10 @@ type SubscriptionCancellationDraft = {
   observations: string;
   lastCycleId: string;
   lastSessionId: string;
+  lastInstallmentId: string;
+  keepAvailableSessions: string;
+  keepFutureInstallments: string;
+  cancelFutureScheduled: "" | "YES" | "NO";
 };
 type SubscriptionBookingTarget = {
   mode: "BOOK" | "RESCHEDULE";
@@ -369,6 +385,7 @@ export function CustomersManager({
   const [subscriptionLegacySettlements, setSubscriptionLegacySettlements] = useState<Array<Record<string, unknown>>>([]);
   const [subscriptionBundleSessions, setSubscriptionBundleSessions] = useState<Array<Record<string, unknown>>>([]);
   const [subscriptionBundleAppointments, setSubscriptionBundleAppointments] = useState<Array<Record<string, unknown>>>([]);
+  const [subscriptionCancellationAppointments, setSubscriptionCancellationAppointments] = useState<Array<Record<string, unknown>>>([]);
   const [subscriptionBundleAppointmentItems, setSubscriptionBundleAppointmentItems] = useState<Array<Record<string, unknown>>>([]);
   const [subscriptionBundleAuxiliaries, setSubscriptionBundleAuxiliaries] = useState<Array<Record<string, unknown>>>([]);
   const [subscriptionBundleAuxiliaryRules, setSubscriptionBundleAuxiliaryRules] = useState<Array<Record<string, unknown>>>([]);
@@ -519,7 +536,7 @@ export function CustomersManager({
     let active = true;
     void Promise.all([
       connectedClient().from("subscription_bundle_contracts")
-        .select("id,subscription_id,scheduling_mode,sessions_per_week,sessions_per_month,session_duration_minutes,total_sessions,price_per_session_cents,total_price_cents,entry_cents,installment_count,discount_type,discount_value,entry_due_on,first_installment_due_on,first_session_date")
+        .select("id,subscription_id,scheduling_mode,sessions_per_week,sessions_per_month,session_duration_minutes,total_sessions,price_per_session_cents,total_price_cents,entry_cents,installment_count,discount_type,discount_value,entry_due_on,first_installment_due_on,first_session_date,manager_cancellation_confirmed_at")
         .eq("organization_id", organizationId).eq("subscription_id", subscriptionControlId).maybeSingle(),
       connectedClient().from("subscription_bundle_installments")
         .select("id,subscription_id,installment_number,kind,due_on,amount_cents,payment_method,status,paid_at,financial_entry_id")
@@ -1112,28 +1129,112 @@ export function CustomersManager({
     }
   }
 
+  async function openSubscriptionCancellation(subscriptionId: string, request: Record<string, unknown> | null) {
+    const subscription = subscriptions.find((item) => String(item.id) === subscriptionId);
+    const version = subscription?.plan_version as { model?: string } | null | undefined;
+    const isBundle = version?.model === "SESSION_BUNDLE_V1";
+    const scheduledSessions = (isBundle ? subscriptionBundleSessions : subscriptionSessions)
+      .filter((session) => String(session.subscription_id) === subscriptionId && session.status === "SCHEDULED");
+    const sessionIds = scheduledSessions.map((session) => String(session.id));
+    const appointmentIds = scheduledSessions.map((session) => String(session.appointment_id ?? "")).filter(Boolean);
+    if (!isBundle && appointmentIds.length !== sessionIds.length) {
+      showManagerError("Uma sessão marcada da assinatura está sem agendamento vinculado. Corrija o vínculo antes de cancelar.");
+      return;
+    }
+    if (sessionIds.length > 0) {
+      const query = connectedClient().from("appointments").select("id,status,service_period,subscription_bundle_session_id").eq("organization_id", organizationId);
+      const { data, error } = isBundle
+        ? await query.in("subscription_bundle_session_id", sessionIds)
+        : appointmentIds.length > 0
+          ? await query.in("id", appointmentIds)
+          : { data: [], error: null };
+      if (error) {
+        showManagerError(`Não foi possível carregar os agendamentos da assinatura: ${error.message}`);
+        return;
+      }
+      const appointments = (data ?? []) as Array<Record<string, unknown>>;
+      const linkedKeys = new Set(appointments.map((appointment) => String(isBundle
+        ? appointment.subscription_bundle_session_id ?? ""
+        : appointment.id ?? "")));
+      const missingAppointment = scheduledSessions.some((session) => !linkedKeys.has(String(isBundle ? session.id : session.appointment_id)));
+      if (missingAppointment) {
+        showManagerError("Uma sessão marcada da assinatura está sem agendamento vinculado. Corrija o vínculo antes de cancelar.");
+        return;
+      }
+      setSubscriptionCancellationAppointments(appointments);
+    } else {
+      setSubscriptionCancellationAppointments([]);
+    }
+    setSubscriptionCancellationDraft({
+      subscriptionId,
+      requestId: request ? String(request.id) : null,
+      reason: request ? String(request.reason) : "",
+      observations: request ? String(request.observations ?? "") : "",
+      lastCycleId: "",
+      lastSessionId: "__none__",
+      lastInstallmentId: "__none__",
+      keepAvailableSessions: "",
+      keepFutureInstallments: "",
+      cancelFutureScheduled: "",
+    });
+  }
+
   async function confirmSubscriptionCancellation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!subscriptionCancellationDraft) return;
     const draft = subscriptionCancellationDraft;
+    const subscription = subscriptions.find((item) => String(item.id) === draft.subscriptionId);
+    const version = subscription?.plan_version as { model?: string; scheduling_mode?: string } | null | undefined;
+    const isBundle = version?.model === "SESSION_BUNDLE_V1";
+    const bundleContract = subscriptionBundleContracts.find((item) => String(item.subscription_id) === draft.subscriptionId);
+    const schedulingMode = isBundle
+      ? String(bundleContract?.scheduling_mode ?? "")
+      : String(version?.scheduling_mode ?? "");
+    const isFreeScheduling = schedulingMode === "FREE";
     if (!draft.requestId && (!draft.reason || (draft.reason === "OTHER" && !draft.observations.trim()))) {
       showManagerError("Informe o motivo do cancelamento. Para “Outros”, preencha as observações.");
+      return;
+    }
+    if (schedulingMode !== "FREE" && schedulingMode !== "FIXED") {
+      showManagerError("Não foi possível identificar o tipo de agendamento da assinatura.");
+      return;
+    }
+    if (isFreeScheduling && (!draft.keepAvailableSessions || !draft.keepFutureInstallments)) {
+      showManagerError("Escolha quantas sessões e parcelas futuras serão mantidas.");
+      return;
+    }
+    const cancellationSessions = isBundle
+      ? subscriptionBundleSessions.filter((session) => String(session.subscription_id) === draft.subscriptionId && session.status === "SCHEDULED")
+      : subscriptionSessions.filter((session) => String(session.subscription_id) === draft.subscriptionId && session.status === "SCHEDULED");
+    const cancellationAppointments = subscriptionCancellationAppointments;
+    const hasFutureBookedSessions = cancellationSessions.some((session) => {
+      const appointmentId = String(session.appointment_id ?? "");
+      const appointment = cancellationAppointments.find((item) => String(item.id) === appointmentId);
+      const servicePeriod = typeof appointment?.service_period === "string" ? appointment.service_period : null;
+      const fallbackStartsAt = typeof session.scheduled_for === "string" ? session.scheduled_for : null;
+      return appointmentIsAfterLocalDate(servicePeriod, fallbackStartsAt, timezone, todayInOrganization);
+    });
+    if (isFreeScheduling && hasFutureBookedSessions && !draft.cancelFutureScheduled) {
+      showManagerError("Escolha se os agendamentos futuros já marcados também serão excluídos.");
       return;
     }
     const saved = await runMutation(
       setMessage,
       async () => {
-        await assertResult(await connectedClient().rpc("confirm_customer_subscription_cancellation", {
+        await assertResult(await connectedClient().rpc("manager_cancel_customer_subscription", {
           p_organization_id: organizationId,
           p_subscription_id: draft.subscriptionId,
-          p_last_cycle_id: draft.lastCycleId && draft.lastCycleId !== "__none__" ? draft.lastCycleId : null,
-          p_last_session_id: draft.lastSessionId || null,
-          p_reason: draft.reason || "OTHER",
+          p_reason: draft.reason,
           p_observations: draft.observations || null,
-          p_request_id: draft.requestId,
+          p_last_cycle_id: !isBundle && !isFreeScheduling && draft.lastCycleId !== "__none__" ? draft.lastCycleId || null : null,
+          p_last_session_id: !isFreeScheduling && draft.lastSessionId !== "__none__" ? draft.lastSessionId || null : null,
+          p_last_installment_id: isBundle && !isFreeScheduling && draft.lastInstallmentId !== "__none__" ? draft.lastInstallmentId || null : null,
+          p_keep_available_sessions: isFreeScheduling ? Number(draft.keepAvailableSessions) : 0,
+          p_keep_future_installments: isFreeScheduling ? Number(draft.keepFutureInstallments) : 0,
+          p_cancel_future_scheduled: isFreeScheduling && draft.cancelFutureScheduled === "YES",
         }));
       },
-      "Cancelamento confirmado. As dívidas existentes foram preservadas até o limite escolhido.",
+      "Cancelamento confirmado. Parcelas vencidas e pagas foram preservadas.",
     );
     if (saved) {
       setSubscriptionCancellationDraft(null);
@@ -3128,17 +3229,10 @@ export function CustomersManager({
                   {Boolean(cancellationRequest.observations) && <span>Observações: {String(cancellationRequest.observations)}</span>}
                   <span>Última sessão solicitada: {sessions.find((session) => String(session.id) === String(cancellationRequest.last_session_id)) ? `Sessão ${String(sessions.find((session) => String(session.id) === String(cancellationRequest.last_session_id))?.session_number)}` : "Nenhuma sessão adicional"}</span>
                 </section>}
-                {subscriptionControlTab === "SUMMARY" && !isBundlePlan && (cancellationRequest || subscription.status === "ACTIVE" || subscription.status === "PENDING_PAYMENT") && <div className={styles.toolbarGroup}>
-                  <button type="button" className={`${styles.button} ${styles.buttonDanger}`} onClick={() => {
-                    setSubscriptionCancellationDraft({
-                      subscriptionId: subscriptionControlId,
-                      requestId: cancellationRequest ? String(cancellationRequest.id) : null,
-                      reason: cancellationRequest ? String(cancellationRequest.reason) : "",
-                      observations: cancellationRequest ? String(cancellationRequest.observations ?? "") : "",
-                      lastCycleId: "",
-                      lastSessionId: "",
-                    });
-                  }}>{cancellationRequest ? "Confirmar cancelamento" : "Cancelar assinatura"}</button>
+                {subscriptionControlTab === "SUMMARY" && (cancellationRequest || ["ACTIVE", "PENDING_PAYMENT"].includes(String(subscription.status))) && <div className={styles.toolbarGroup}>
+                  <button type="button" className={`${styles.button} ${styles.buttonDanger}`} disabled={isBundlePlan && !bundleContract} onClick={() => void openSubscriptionCancellation(subscriptionControlId, cancellationRequest ?? null)}>
+                    {cancellationRequest ? "Confirmar cancelamento" : "Cancelar"}
+                  </button>
                 </div>}
               </div>
             </section>
@@ -3152,6 +3246,26 @@ export function CustomersManager({
           const draft = subscriptionCancellationDraft;
           const relatedCycles = subscriptionCycles.filter((cycle) => String(cycle.subscription_id) === draft.subscriptionId && cycle.status !== "CANCELED");
           const relatedSessions = subscriptionSessions.filter((session) => String(session.subscription_id) === draft.subscriptionId && (session.status === "AVAILABLE" || session.status === "SCHEDULED"));
+          const relatedBundleSessions = subscriptionBundleSessions.filter((session) => String(session.subscription_id) === draft.subscriptionId && (session.status === "AVAILABLE" || session.status === "SCHEDULED"));
+          const relatedBundleInstallments = subscriptionBundleInstallments.filter((installment) => String(installment.subscription_id) === draft.subscriptionId && installment.kind === "INSTALLMENT" && installment.status !== "CANCELED");
+          const subscription = subscriptions.find((item) => String(item.id) === draft.subscriptionId);
+          const version = subscription?.plan_version as { model?: string; scheduling_mode?: string } | null | undefined;
+          const isBundle = version?.model === "SESSION_BUNDLE_V1";
+          const bundleContract = subscriptionBundleContracts.find((item) => String(item.subscription_id) === draft.subscriptionId);
+          const schedulingMode = isBundle ? String(bundleContract?.scheduling_mode ?? "") : String(version?.scheduling_mode ?? "");
+          const freeScheduling = schedulingMode === "FREE";
+          const availableSessions = (isBundle ? relatedBundleSessions : relatedSessions).filter((session) => session.status === "AVAILABLE");
+          const futureInstallments = isBundle
+            ? relatedBundleInstallments.filter((installment) => String(installment.due_on ?? "") > todayInOrganization && ["OPEN", "OVERDUE"].includes(String(installment.status)))
+            : relatedCycles.filter((cycle) => String(cycle.due_on ?? "") > todayInOrganization && ["OPEN", "OVERDUE"].includes(String(cycle.status)));
+          const scheduledSessions = (isBundle ? relatedBundleSessions : relatedSessions).filter((session) => session.status === "SCHEDULED");
+          const cancellationAppointments = subscriptionCancellationAppointments;
+          const futureScheduledSessions = scheduledSessions.filter((session) => {
+            const appointment = cancellationAppointments.find((item) => String(item.id) === String(session.appointment_id ?? ""));
+            const servicePeriod = typeof appointment?.service_period === "string" ? appointment.service_period : null;
+            const fallbackStartsAt = typeof session.scheduled_for === "string" ? session.scheduled_for : null;
+            return appointmentIsAfterLocalDate(servicePeriod, fallbackStartsAt, timezone, todayInOrganization);
+          });
           const request = draft.requestId ? subscriptionCancellationRequests.find((item) => String(item.id) === draft.requestId) : null;
           return <div className={`${styles.modalLayer} ${styles.subscriptionCancellationLayer}`} role="presentation">
             <button className={styles.modalBackdrop} type="button" aria-label="Fechar cancelamento" onClick={() => setSubscriptionCancellationDraft(null)} />
@@ -3160,9 +3274,21 @@ export function CustomersManager({
               <form className={styles.form} onSubmit={(event) => void confirmSubscriptionCancellation(event)}>
                 {request && <div className={styles.formWide}><p><strong>Motivo:</strong> {{ FINANCIAL_DIFFICULTY: "Dificuldade Financeira", LACK_OF_TIME: "Falta de tempo", ADDRESS_CHANGE: "Mudança de endereço", OTHER: "Outros" }[String(request.reason)] ?? String(request.reason)}</p>{Boolean(request.observations) && <p><strong>Observações:</strong> {String(request.observations)}</p>}<p><strong>Última sessão solicitada:</strong> {relatedSessions.find((session) => String(session.id) === String(request.last_session_id)) ? `Sessão ${String(relatedSessions.find((session) => String(session.id) === String(request.last_session_id))?.session_number)}` : "Nenhuma sessão adicional"}</p></div>}
                 {!request && <><Field label="Motivo do cancelamento" wide><select required value={draft.reason} onChange={(event) => setSubscriptionCancellationDraft((current) => current ? { ...current, reason: event.target.value } : current)}><option value="">Selecione</option><option value="FINANCIAL_DIFFICULTY">Dificuldade Financeira</option><option value="LACK_OF_TIME">Falta de tempo</option><option value="ADDRESS_CHANGE">Mudança de endereço</option><option value="OTHER">Outros</option></select></Field>{draft.reason === "OTHER" && <Field label="Observações" wide><textarea required maxLength={2000} value={draft.observations} onChange={(event) => setSubscriptionCancellationDraft((current) => current ? { ...current, observations: event.target.value } : current)} /></Field>}</>}
-                <Field label="Última cobrança" wide><select required value={draft.lastCycleId} onChange={(event) => setSubscriptionCancellationDraft((current) => current ? { ...current, lastCycleId: event.target.value } : current)}><option value="">Selecione</option><option value="__none__">Sem novas cobranças</option>{relatedCycles.map((cycle) => <option key={String(cycle.id)} value={String(cycle.id)}>Ciclo {String(cycle.cycle_number)} · venc. {String(cycle.due_on)} · {cycle.status === "PAID" ? "Pago" : "Em aberto"}</option>)}</select></Field>
-                {!request && <Field label="Última sessão" wide><select value={draft.lastSessionId} onChange={(event) => setSubscriptionCancellationDraft((current) => current ? { ...current, lastSessionId: event.target.value } : current)}><option value="">Nenhuma sessão adicional</option>{relatedSessions.map((session) => <option key={String(session.id)} value={String(session.id)}>Ciclo {String(relatedCycles.find((cycle) => String(cycle.id) === String(session.cycle_id))?.cycle_number ?? "—")} · Sessão {String(session.session_number)}</option>)}</select></Field>}
-                <p className={styles.formWide}>Dívidas já existentes serão preservadas. Cobranças e sessões posteriores aos limites escolhidos serão encerradas.</p>
+                {freeScheduling
+                    ? <>
+                      <Field label="Sessões livres que permanecerão para agendamento" wide><select required value={draft.keepAvailableSessions} onChange={(event) => setSubscriptionCancellationDraft((current) => current ? { ...current, keepAvailableSessions: event.target.value } : current)}><option value="">Selecione</option>{Array.from({ length: availableSessions.length + 1 }, (_, count) => <option key={count} value={String(count)}>{count === 0 ? "Nenhuma sessão" : `${count} sessão(ões)`}</option>)}</select></Field>
+                      <Field label="Parcelas futuras que permanecerão" wide><select required value={draft.keepFutureInstallments} onChange={(event) => setSubscriptionCancellationDraft((current) => current ? { ...current, keepFutureInstallments: event.target.value } : current)}><option value="">Selecione</option>{Array.from({ length: futureInstallments.length + 1 }, (_, count) => <option key={count} value={String(count)}>{count === 0 ? "Nenhuma parcela futura" : `${count} parcela(s)`}</option>)}</select></Field>
+                    </>
+                    : <>
+                      <Field label={isBundle ? "Última parcela" : "Última cobrança"} wide><select required value={isBundle ? draft.lastInstallmentId : draft.lastCycleId} onChange={(event) => setSubscriptionCancellationDraft((current) => current ? isBundle ? { ...current, lastInstallmentId: event.target.value } : { ...current, lastCycleId: event.target.value } : current)}><option value="">Selecione</option><option value="__none__">Sem novas parcelas</option>{isBundle ? relatedBundleInstallments.map((installment) => <option key={String(installment.id)} value={String(installment.id)}>Parcela {String(installment.installment_number)} · venc. {formatBundleDate(String(installment.due_on ?? ""))} · {String(installment.status) === "PAID" ? "Paga" : "Em aberto"}</option>) : relatedCycles.map((cycle) => <option key={String(cycle.id)} value={String(cycle.id)}>Ciclo {String(cycle.cycle_number)} · venc. {formatBundleDate(String(cycle.due_on ?? ""))} · {cycle.status === "PAID" ? "Pago" : "Em aberto"}</option>)}</select></Field>
+                      <Field label="Última sessão" wide><select required value={draft.lastSessionId} onChange={(event) => setSubscriptionCancellationDraft((current) => current ? { ...current, lastSessionId: event.target.value } : current)}><option value="__none__">Nenhuma sessão adicional</option>{(isBundle ? relatedBundleSessions : relatedSessions).map((session) => <option key={String(session.id)} value={String(session.id)}>{isBundle ? `Sessão ${String(session.session_number)}` : `Ciclo ${String(relatedCycles.find((cycle) => String(cycle.id) === String(session.cycle_id))?.cycle_number ?? "—")} · Sessão ${String(session.session_number)}`}</option>)}</select></Field>
+                    </>}
+                {freeScheduling && futureScheduledSessions.length > 0 && <fieldset className={styles.formWide}>
+                  <legend>Há {futureScheduledSessions.length} agendamento(s) depois de hoje. Deseja excluí-los também?</legend>
+                  <label><input type="radio" name="cancel-future-scheduled" required checked={draft.cancelFutureScheduled === "YES"} onChange={() => setSubscriptionCancellationDraft((current) => current ? { ...current, cancelFutureScheduled: "YES" } : current)} /> Sim, excluir</label>
+                  <label><input type="radio" name="cancel-future-scheduled" required checked={draft.cancelFutureScheduled === "NO"} onChange={() => setSubscriptionCancellationDraft((current) => current ? { ...current, cancelFutureScheduled: "NO" } : current)} /> Não, manter</label>
+                </fieldset>}
+                <p className={styles.formWide}>{freeScheduling ? "Agendamentos futuros já marcados seguem sua escolha acima. Parcelas vencidas e pagamentos realizados serão preservados." : "Agendamentos e parcelas posteriores aos limites escolhidos serão encerrados. Parcelas vencidas e pagamentos realizados serão preservados."} Nenhuma mensagem de cancelamento será enviada pelo WhatsApp.</p>
                 <footer className={styles.modalActions}><button className={`${styles.button} ${styles.buttonSoft}`} type="button" onClick={() => setSubscriptionCancellationDraft(null)}>Cancelar</button><button className={`${styles.button} ${styles.buttonDanger}`} type="submit">Confirmar cancelamento</button></footer>
               </form>
             </section>

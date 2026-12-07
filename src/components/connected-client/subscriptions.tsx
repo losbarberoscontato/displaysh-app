@@ -92,6 +92,7 @@ type BundleContract = {
   entry_due_on: string | null;
   first_installment_due_on: string;
   first_session_date: string;
+  manager_cancellation_confirmed_at: string | null;
 };
 type BundleInstallment = { id: string; subscription_id: string; installment_number: number; kind: "ENTRY" | "INSTALLMENT"; due_on: string; amount_cents: number; status: "OPEN" | "PAID" | "OVERDUE" | "CANCELED"; paid_at: string | null };
 type BundleSession = { id: string; subscription_id: string; session_number: number; release_on: string; scheduled_for: string | null; rescheduled_from?: string | null; installment_number: number; status: "AVAILABLE" | "SCHEDULED" | "COMPLETED" | "CONSUMED" | "CANCELED"; appointment_id: string | null; barber_id?: string | null; appointment?: { status: string; service_period: string | null; cancellation_outcome?: string | null; cancelled_at?: string | null; barber_id?: string | null; whatsapp_response_status?: string | null } | null };
@@ -291,7 +292,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
       if (bundleSubscriptionIds.length) {
         const [contractResult, installmentResult, bundleSessionResult, fixedSlotResult] = await Promise.all([
           client.from("subscription_bundle_contracts")
-            .select("id,subscription_id,scheduling_mode,service_id,sessions_per_week,sessions_per_month,session_duration_minutes,total_sessions,price_per_session_cents,total_price_cents,entry_cents,installment_count,discount_type,discount_value,entry_due_on,first_installment_due_on,first_session_date")
+            .select("id,subscription_id,scheduling_mode,service_id,sessions_per_week,sessions_per_month,session_duration_minutes,total_sessions,price_per_session_cents,total_price_cents,entry_cents,installment_count,discount_type,discount_value,entry_due_on,first_installment_due_on,first_session_date,manager_cancellation_confirmed_at")
             .eq("organization_id", context.organization.id).in("subscription_id", bundleSubscriptionIds),
           client.from("subscription_bundle_installments")
             .select("id,subscription_id,installment_number,kind,due_on,amount_cents,status,paid_at")
@@ -956,6 +957,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     const cycleRows = cycles.filter((item) => item.subscription_id === row.id).sort((a, b) => a.cycle_number - b.cycle_number);
     const fixedSlots = bundleFixedSlots.filter((item) => item.subscription_id === row.id).sort((a, b) => a.slot_number - b.slot_number);
     const acceptedActivePlan = row.status === "ACTIVE" && Boolean(row.contract_accepted_at);
+    const managerCanceledBundle = row.status === "CANCELED" && Boolean(contract?.manager_cancellation_confirmed_at);
     const bundleOverdue = installmentRows.some((item) => item.status === "OVERDUE" || (item.status === "OPEN" && item.due_on < today));
     const legacyOverdue = cycleRows.some((item) => item.status === "OVERDUE" || (item.status === "OPEN" && item.due_on < today));
     const weekdays = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
@@ -997,7 +999,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
           status: sessionStatusLabel(session.status),
           tone: sessionTone(session.status),
           scheduled: session.status === "SCHEDULED",
-          bookable: acceptedActivePlan && session.status === "AVAILABLE"
+          bookable: (acceptedActivePlan || managerCanceledBundle) && session.status === "AVAILABLE"
             && contract?.scheduling_mode === "FREE"
             && session.release_on <= today
             && Boolean(contract.first_session_date && contract.first_session_date <= today)
