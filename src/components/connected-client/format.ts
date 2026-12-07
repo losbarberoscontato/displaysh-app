@@ -27,6 +27,7 @@ export function catalogChoices(context: PublicBookingContext): CatalogChoice[] {
       kind: "SERVICE" as const,
       name: service.name,
       description: service.description,
+      externalLink: service.external_link,
       priceCents: service.price_cents,
       durationMinutes: service.duration_minutes,
       audiences: service.audiences,

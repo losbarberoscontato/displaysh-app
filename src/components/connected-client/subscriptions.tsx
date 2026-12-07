@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CalendarClock, CalendarDays, CalendarPlus, CircleDollarSign, FileText, ReceiptText, XCircle } from "lucide-react";
+import { CalendarClock, CalendarDays, CalendarPlus, CircleDollarSign, ExternalLink, FileText, ReceiptText, XCircle } from "lucide-react";
 import { useConnectedClient } from "./context";
 import { localToday } from "./format";
 import { getAvailableSlots } from "./api";
@@ -11,6 +11,8 @@ import type { AvailableSlot, BookingSelection } from "./types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { subscriptionDisplayStatus, subscriptionDisplayStatusLabels } from "@/lib/subscription-display-status";
 import styles from "./connected-client.module.css";
+import { InternalLinkModal } from "./internal-link-modal";
+import { safeExternalLink } from "@/lib/external-links";
 
 type Row = {
   id: string;
@@ -24,7 +26,7 @@ type Row = {
   payment_method: string;
   created_by: string | null;
   contract_body_snapshot: string | null;
-  plan: { name: string; description: string | null } | null;
+  plan: { name: string; description: string | null; external_link?: string | null } | null;
   plan_version: {
     id: string;
     model: string;
@@ -158,6 +160,7 @@ type AvailablePlan = {
   id: string;
   name: string;
   description: string | null;
+  external_link: string | null;
   version: {
     id: string;
     version: number;
@@ -215,6 +218,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   const [cancellationRequests, setCancellationRequests] = useState<CancellationRequest[]>([]);
   const [cancellationDraft, setCancellationDraft] = useState<CancellationDraft | null>(null);
   const [plans, setPlans] = useState<AvailablePlan[]>([]);
+  const [internalLinkUrl, setInternalLinkUrl] = useState<string | null>(null);
   const [projectOffers, setProjectOffers] = useState<ProjectOffer[]>([]);
   const [projectInstallments, setProjectInstallments] = useState<ProjectInstallment[]>([]);
   const [projectSessions, setProjectSessions] = useState<ProjectSession[]>([]);
@@ -241,7 +245,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
       client
         .from("customer_subscriptions")
         .select(
-          "id,plan_id,status,contract_accepted_at,manager_activated_provisionally_at,start_date,end_date,first_due_date,payment_method,contract_body_snapshot,created_by,plan:subscription_plans(name,description),plan_version:subscription_plan_versions(id,model,scheduling_mode,price_cents,billing_period,sessions_per_cycle,duration_months,payment_method,bundle_scheduling_mode,bundle_service_id,bundle_sessions_per_week,bundle_sessions_per_month,bundle_session_duration_minutes,bundle_total_sessions,bundle_price_per_session_cents,bundle_entry_cents,bundle_installment_count,bundle_discount_type,bundle_discount_value)",
+          "id,plan_id,status,contract_accepted_at,manager_activated_provisionally_at,start_date,end_date,first_due_date,payment_method,contract_body_snapshot,created_by,plan:subscription_plans(name,description,external_link),plan_version:subscription_plan_versions(id,model,scheduling_mode,price_cents,billing_period,sessions_per_cycle,duration_months,payment_method,bundle_scheduling_mode,bundle_service_id,bundle_sessions_per_week,bundle_sessions_per_month,bundle_session_duration_minutes,bundle_total_sessions,bundle_price_per_session_cents,bundle_entry_cents,bundle_installment_count,bundle_discount_type,bundle_discount_value)",
         )
         .eq("organization_id", context.organization.id)
         .eq("customer_id", customer.id)
@@ -254,7 +258,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
       client
         .from("subscription_plans")
         .select(
-          "id,name,description,version:subscription_plan_versions(id,version,price_cents,billing_period,duration_months,sessions_per_cycle,payment_method)",
+          "id,name,description,external_link,version:subscription_plan_versions(id,version,price_cents,billing_period,duration_months,sessions_per_cycle,payment_method)",
         )
         .eq("organization_id", context.organization.id)
         .eq("active", true)
@@ -778,6 +782,8 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   const selectedPlan = plans.find((plan) => plan.id === itemId);
   const selectedProject = publicProjects.find((project) => project.id === itemId);
   const selectedSubscriptionOffer = requestedOffers.find((row) => row.id === itemId);
+  const selectedPlanExternalLink = selectedPlan ? safeExternalLink(selectedPlan.external_link) : null;
+  const selectedSubscriptionOfferExternalLink = safeExternalLink(selectedSubscriptionOffer?.plan?.external_link);
   const selectedBundleOfferContract = bundleContracts.find((contract) => contract.subscription_id === selectedSubscriptionOffer?.id);
   const selectedBundleOfferSlots = bundleFixedSlots.filter((slot) => slot.subscription_id === selectedSubscriptionOffer?.id);
   const selectedProjectOffer = projectOffers.find((offer) => offer.status === "PROPOSAL" && offer.created_by !== user?.id && offer.id === itemId);
@@ -803,10 +809,12 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     <article className={styles.subscriptionCard}>
       <h2>Detalhes do plano</h2><strong>{selectedPlan.version ? money(selectedPlan.version.price_cents) : "Valor sob consulta"}</strong>
       {selectedPlan.version && <p>{selectedPlan.version.billing_period === "BIWEEKLY" ? "Quinzenal" : "Mensal"} · {selectedPlan.version.duration_months} mês(es) · {selectedPlan.version.sessions_per_cycle} sessão(ões) por ciclo · pagamento: {paymentMethodLabel[selectedPlan.version.payment_method] ?? selectedPlan.version.payment_method}</p>}
+      {selectedPlanExternalLink && <button type="button" className={styles.externalLinkAction} onClick={() => setInternalLinkUrl(selectedPlanExternalLink)}><ExternalLink size={16} aria-hidden="true" /> Ver informações do plano</button>}
       {selectedPlan.service_ids.length > 0 && <div><h3>Serviços incluídos</h3><ul>{selectedPlan.service_ids.map((id) => <li key={id}>{context?.services.find((service) => service.id === id)?.name ?? "Serviço incluído"}</li>)}</ul></div>}
       {contractBody && <details><summary>Contrato padrão</summary><p>{contractBody}</p></details>}
     </article>
 
+    {internalLinkUrl && <InternalLinkModal url={internalLinkUrl} title={selectedPlan.name} onClose={() => setInternalLinkUrl(null)} />}
   </section>;
 
   if (view === "project" && selectedProject) return <section className={styles.subscriptionStack}>
@@ -820,6 +828,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
       <h1 className={styles.subscriptionOfferTitle}>{selectedSubscriptionOffer.plan?.name ?? "Plano"}</h1>
     </header>
     <article className={styles.subscriptionCard}>
+      {selectedSubscriptionOfferExternalLink && <button type="button" className={styles.externalLinkAction} onClick={() => setInternalLinkUrl(selectedSubscriptionOfferExternalLink)}><ExternalLink size={16} aria-hidden="true" /> Ver informações do plano</button>}
       {selectedSubscriptionOffer.plan_version?.model === "SESSION_BUNDLE_V1" ? (() => {
         const version = selectedSubscriptionOffer.plan_version;
         const contract = selectedBundleOfferContract;
@@ -883,6 +892,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
         </section>
       </div>}
     </article>
+    {internalLinkUrl && <InternalLinkModal url={internalLinkUrl} title={selectedSubscriptionOffer.plan?.name ?? "Plano"} onClose={() => setInternalLinkUrl(null)} />}
   </section>;
 
   if (view === "project-offer" && selectedProjectOffer) return <section className={styles.subscriptionStack}>

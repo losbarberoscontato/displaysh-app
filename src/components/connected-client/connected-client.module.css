@@ -927,6 +927,32 @@
 .productTheme .topbar :global(.brand__wordmark small) { color: var(--muted); }
 .productTheme .desktopNav a, .productTheme .account { color: var(--muted); }
 .productTheme .desktopNav a.active, .productTheme .bottomNav a.active { background: color-mix(in srgb, var(--forest-900) 11%, var(--surface)); color: var(--forest-900); }
+
+.internalLinkOverlay { position: fixed; z-index: 250; display: grid; place-items: center; padding: 18px; background: rgb(14 20 17 / 58%); backdrop-filter: blur(5px); }
+.internalLinkStandalone { inset: 0; }
+.internalLinkWithinBooking { position: absolute; inset: 0; padding: 0; }
+.internalLinkWindow { width: min(1180px, 100%); height: min(900px, 100%); min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; border: 1px solid var(--border, #d9d2c7); border-radius: 18px; background: var(--surface, #fffefa); box-shadow: 0 22px 70px rgb(15 24 19 / 28%); }
+.internalLinkHeader { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px 8px 20px; border-bottom: 1px solid var(--border, #d9d2c7); background: var(--surface, #fffefa); }
+.internalLinkHeader h2 { min-width: 0; overflow: hidden; color: var(--ink, #14271f); font-size: 15px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
+.internalLinkClose { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border: 1px solid var(--border, #d9d2c7); border-radius: 10px; background: var(--surface, #fffefa); color: var(--ink, #14271f); cursor: pointer; }
+.internalLinkFrame { width: 100%; height: 100%; min-height: 0; border: 0; background: #fff; }
+.bookingLinkTrigger { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; padding: 9px 13px; border: 1px solid var(--border, #d9d2c7); border-radius: 10px; background: var(--surface, #fffefa); color: var(--forest-900, #235b4a); font: inherit; font-weight: 700; cursor: pointer; }
+.externalLinkAction { display: inline-flex; align-items: center; gap: 8px; width: fit-content; margin-top: 8px; padding: 9px 13px; border: 1px solid var(--border, #d9d2c7); border-radius: 10px; background: var(--surface, #fffefa); color: var(--forest-900, #235b4a); font: inherit; font-weight: 700; cursor: pointer; }
+.bookingDialogFooterSelected > div { grid-template-columns: minmax(132px, auto); }
+
+@media (max-width: 760px) {
+  .internalLinkStandalone { inset: 0 0 calc(122px + env(safe-area-inset-bottom)); padding: 6px; }
+  .internalLinkWithinBooking { padding: 0; }
+  .internalLinkWindow { width: 100%; height: 100%; border-radius: 13px; }
+  .internalLinkHeader { min-height: 50px; padding: 5px 8px 5px 13px; }
+  .internalLinkClose { width: 38px; height: 38px; }
+  .bookingDialog.bookingDialogExternalLink { top: 8px; bottom: calc(122px + env(safe-area-inset-bottom)); max-height: none; height: auto; }
+  .bookingDialogFooterSelected { grid-template-columns: minmax(0, 1fr) auto; min-height: 72px; gap: 12px; padding: 8px 14px max(8px, env(safe-area-inset-bottom)); }
+  .bookingDialogFooterSelected > span { align-items: flex-start; }
+  .bookingDialogFooterSelected > div { display: flex; }
+  .bookingDialogFooterSelected > div > * { width: auto; }
+  .bookingDialogFooterSelected .primaryButton { min-width: 112px; }
+}
 .productTheme .account > span, .productTheme .profileAvatar { background: var(--forest-900); }
 .productTheme .locationStrip { border-color: var(--border); background: color-mix(in srgb, var(--paper) 88%, var(--surface)); color: var(--ink); }
 .productTheme .locationText small svg { color: var(--amber-500); }

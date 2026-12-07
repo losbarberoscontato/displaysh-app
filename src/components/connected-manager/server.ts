@@ -1900,7 +1900,7 @@ export async function loadSubscriptionPlansData() {
   const [plans, versions, planServices, services, module] = await Promise.all([
     supabase
       .from("subscription_plans")
-      .select("id,organization_id,name,description,contract_body_override,active,archived_at,created_at")
+      .select("id,organization_id,name,description,external_link,contract_body_override,active,archived_at,created_at")
       .eq("organization_id", organizationId)
       .order("archived_at", { ascending: true, nullsFirst: true })
       .order("active", { ascending: false })
@@ -1938,6 +1938,7 @@ export async function loadSubscriptionPlansData() {
     organization_id: string;
     name: string;
     description: string | null;
+    external_link: string | null;
     contract_body_override: string | null;
     active: boolean;
     archived_at: string | null;

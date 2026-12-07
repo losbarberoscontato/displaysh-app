@@ -1279,3 +1279,16 @@ button.commissionRow:hover { border-color: #9ab297; background: #f8faf7; }
 :global(.appointment-auxiliary-fields__error) {
   color: var(--danger, #b42318);
 }
+.modalTabs { display: flex; gap: 4px; padding: 0 28px; border-bottom: 1px solid var(--line, #e2ddd5); }
+.modalFormPanel { display: contents; }
+.modalFormPanel[hidden] { display: none; }
+.modalTabs button { min-height: 44px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted, #65716b); font: inherit; font-weight: 700; cursor: pointer; }
+.modalTabs .modalTabActive { border-bottom-color: var(--forest-900, #2d153e); color: var(--forest-900, #2d153e); }
+.externalLinkPanel { align-content: start; min-height: 190px; padding-top: 8px; }
+.externalLinkField { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 9px; }
+.externalLinkActions { display: flex; gap: 7px; padding-bottom: 1px; }
+.iconButton { width: 42px; height: 42px; display: grid; place-items: center; border: 1px solid var(--line, #d9ddd8); border-radius: 10px; background: var(--surface, #fff); color: var(--forest-900, #2d153e); cursor: pointer; }
+.iconButton:hover:not(:disabled) { background: var(--surface-muted, #f1edf4); }
+.iconButton:disabled { opacity: .5; cursor: not-allowed; }
+.externalLinkHelp { display: flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--muted, #68706d); }
+@media (max-width: 760px) { .modalTabs { padding-inline: 16px; } }

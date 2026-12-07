@@ -142,6 +142,7 @@ export interface ServiceRecord {
   organization_id: string;
   name: string;
   description: string | null;
+  external_link?: string | null;
   price_cents: number;
   duration_minutes: number;
   offers?: ServiceOfferRecord[];

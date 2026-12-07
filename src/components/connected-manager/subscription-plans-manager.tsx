@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Archive, X } from "lucide-react";
+import { Archive, ExternalLink, Pencil, Save, X } from "lucide-react";
 import { PageHeader } from "@/components/ui";
 import type { loadSubscriptionPlansData } from "./server";
 import type { AwaitedReturn } from "./utility-types";
@@ -11,6 +11,7 @@ import { assertResult, connectedClient, runMutation } from "./mutation-utils";
 import { centsFromInput, formatCents } from "./format";
 import styles from "./connected-manager.module.css";
 import { showManagerError } from "@/components/manager-error-dialog";
+import { normalizeExternalLink } from "@/lib/external-links";
 
 type Props = AwaitedReturn<typeof loadSubscriptionPlansData>;
 type Plan = Props["plans"][number];
@@ -59,6 +60,10 @@ export function SubscriptionPlansManager(props: Props) {
   const [message, setMessage] = useState("");
   const [newPlanOpen, setNewPlanOpen] = useState(false);
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
+  const [pendingPlanLinkId, setPendingPlanLinkId] = useState<string | null>(null);
+  const [planFormTab, setPlanFormTab] = useState<"PLAN" | "INFO">("PLAN");
+  const [planExternalLink, setPlanExternalLink] = useState("");
+  const [planExternalLinkEditing, setPlanExternalLinkEditing] = useState(false);
   const [draft, setDraft] = useState<BundleDraft>(emptyDraft);
   const [planFilter, setPlanFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE" | "ARCHIVED">("ACTIVE");
   const [contractPlanId, setContractPlanId] = useState<string | null>(null);
@@ -95,12 +100,21 @@ export function SubscriptionPlansManager(props: Props) {
 
   function resetDraft() {
     setEditingPlanId(null);
+    setPendingPlanLinkId(null);
+    setPlanExternalLink("");
+    setPlanExternalLinkEditing(false);
+    setPlanFormTab("PLAN");
     setDraft({ ...emptyDraft, serviceId: props.services[0]?.id ?? "", durationMinutes: String(props.services[0]?.duration_minutes ?? 30) });
   }
 
   function openPlanForm(planId: string | null = null) {
     setMessage("");
     setEditingPlanId(planId);
+    setPendingPlanLinkId(null);
+    const plan = props.plans.find((item) => item.id === planId);
+    setPlanExternalLink(plan?.external_link ?? "");
+    setPlanExternalLinkEditing(!planId);
+    setPlanFormTab("PLAN");
     if (!planId) {
       resetDraft();
     } else {
@@ -160,10 +174,19 @@ export function SubscriptionPlansManager(props: Props) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const serviceId = String(data.get("service_id") ?? "");
-    if (!serviceId) {
+    const planName = String(data.get("name") ?? "").trim();
+    if (!pendingPlanLinkId && (planName.length < 2 || planName.length > 120)) {
+      showManagerError("Informe um nome de plano entre 2 e 120 caracteres.");
+      setPlanFormTab("PLAN");
+      return;
+    }
+    if (!pendingPlanLinkId && !serviceId) {
       showManagerError("Selecione um serviço.");
       return;
     }
+    let externalLink: string | null;
+    try { externalLink = normalizeExternalLink(data.get("external_link")); }
+    catch (cause) { showManagerError(cause instanceof Error ? cause.message : "Confira o link externo."); setPlanFormTab("INFO"); return; }
     const discountType = String(data.get("discount_type") ?? "NONE") as DiscountType;
     const discountInput = String(data.get("discount_value") ?? "");
     const discountValue = discountType === "PERCENT"
@@ -172,22 +195,42 @@ export function SubscriptionPlansManager(props: Props) {
     const saved = await runMutation(
       setMessage,
       async () => {
-        await assertResult(await connectedClient().rpc("save_subscription_bundle_plan_monthly", {
+        const client = connectedClient();
+        let planId = pendingPlanLinkId;
+        if (!planId) {
+          const planResult = await client.rpc("save_subscription_bundle_plan_monthly", {
+            p_organization_id: props.organizationId,
+            p_plan_id: editingPlanId,
+            p_name: planName,
+            p_description: String(data.get("description") ?? "").trim(),
+            p_service_id: serviceId,
+            p_scheduling_mode: String(data.get("scheduling_mode")),
+            p_sessions_per_period: Number(data.get("sessions_per_period")),
+            p_session_duration_minutes: Number(data.get("session_duration_minutes")),
+            p_total_sessions: totalSessions,
+            p_price_per_session_cents: centsFromInput(data.get("price_per_session")),
+            p_entry_cents: centsFromInput(data.get("entry")),
+            p_payment_method: String(data.get("payment_method")),
+            p_installment_count: Number(data.get("installment_count")),
+            p_discount_type: discountType,
+            p_discount_value: discountValue,
+          });
+          await assertResult(planResult);
+          const returnedPlan: unknown = planResult.data;
+          planId = editingPlanId ?? (typeof returnedPlan === "string"
+            ? returnedPlan
+            : returnedPlan && typeof returnedPlan === "object" && "id" in returnedPlan ? String(returnedPlan.id) : "");
+          if (planId) {
+            setPendingPlanLinkId(planId);
+            setEditingPlanId(planId);
+            setPlanFormTab("INFO");
+          }
+        }
+        if (!planId) throw new Error("O plano foi salvo, mas não foi possível confirmar seu identificador para guardar o link.");
+        await assertResult(await client.rpc("set_subscription_plan_external_link", {
           p_organization_id: props.organizationId,
-          p_plan_id: editingPlanId,
-          p_name: String(data.get("name") ?? "").trim(),
-          p_description: String(data.get("description") ?? "").trim(),
-          p_service_id: serviceId,
-          p_scheduling_mode: String(data.get("scheduling_mode")),
-          p_sessions_per_period: Number(data.get("sessions_per_period")),
-          p_session_duration_minutes: Number(data.get("session_duration_minutes")),
-          p_total_sessions: totalSessions,
-          p_price_per_session_cents: centsFromInput(data.get("price_per_session")),
-          p_entry_cents: centsFromInput(data.get("entry")),
-          p_payment_method: String(data.get("payment_method")),
-          p_installment_count: Number(data.get("installment_count")),
-          p_discount_type: discountType,
-          p_discount_value: discountValue,
+          p_plan_id: planId,
+          p_external_link: externalLink,
         }));
       },
       editingPlan ? "Plano atualizado para novos contratos." : "Plano criado.",
@@ -219,6 +262,24 @@ export function SubscriptionPlansManager(props: Props) {
       }));
     }, "Contrato do plano salvo.");
     if (saved) { setContractPlanId(null); router.refresh(); }
+  }
+
+  async function savePlanExternalLink() {
+    if (!editingPlanId) return;
+    let externalLink: string | null;
+    try { externalLink = normalizeExternalLink(planExternalLink); }
+    catch (cause) { showManagerError(cause instanceof Error ? cause.message : "Confira o link externo."); return; }
+    const saved = await runMutation(setMessage, async () => {
+      await assertResult(await connectedClient().rpc("set_subscription_plan_external_link", {
+        p_organization_id: props.organizationId,
+        p_plan_id: editingPlanId,
+        p_external_link: externalLink,
+      }));
+    }, "Link externo salvo.");
+    if (saved) {
+      setPlanExternalLinkEditing(false);
+      router.refresh();
+    }
   }
 
   const updateService = (serviceId: string) => {
@@ -262,9 +323,14 @@ export function SubscriptionPlansManager(props: Props) {
     </Panel>
     {newPlanOpen && <div className={styles.modalLayer} role="presentation">
       <button className={styles.modalBackdrop} type="button" aria-label="Fechar cadastro de plano" onClick={() => { resetDraft(); setNewPlanOpen(false); setMessage(""); }} />
-      <form className={`${styles.modal} ${styles.modalWide} ${styles.subscriptionPlanModal}`} role="dialog" aria-modal="true" aria-labelledby="new-subscription-plan-title" onSubmit={save}>
+      <form className={`${styles.modal} ${styles.modalWide} ${styles.subscriptionPlanModal}`} role="dialog" aria-modal="true" aria-labelledby="new-subscription-plan-title" onSubmit={save} noValidate>
         <header className={styles.modalHeader}><div><small>{editingPlan ? "Edição de plano" : "Cadastro de planos"}</small><h2 id="new-subscription-plan-title">{editingPlan ? "Editar plano" : "Novo plano"}</h2></div><button className={styles.modalClose} type="button" aria-label="Fechar" onClick={() => { resetDraft(); setNewPlanOpen(false); setMessage(""); }}><X size={19} /></button></header>
+        <div className={styles.modalTabs} role="tablist" aria-label="Informações do plano">
+          <button type="button" role="tab" aria-selected={planFormTab === "PLAN"} className={planFormTab === "PLAN" ? styles.modalTabActive : undefined} onClick={() => setPlanFormTab("PLAN")}>Plano</button>
+          <button type="button" role="tab" aria-selected={planFormTab === "INFO"} className={planFormTab === "INFO" ? styles.modalTabActive : undefined} onClick={() => setPlanFormTab("INFO")}>+ Informações</button>
+        </div>
         <div className={styles.form}>
+          <section className={styles.modalFormPanel} hidden={planFormTab !== "PLAN"}>
           <Field label="Nome do Plano de Assinatura"><input name="name" defaultValue={editingPlan?.name ?? ""} required minLength={2} maxLength={120} /></Field>
           <Field label="Serviço"><select name="service_id" value={draft.serviceId} onChange={(event) => updateService(event.target.value)} required><option value="">Selecione um serviço</option>{props.services.map((service) => <option key={service.id} value={service.id}>{service.name} · {formatCents(service.price_cents)}</option>)}</select></Field>
           <Field label="Descrição" wide><textarea name="description" defaultValue={editingPlan?.description ?? ""} maxLength={4000} /></Field>
@@ -297,6 +363,17 @@ export function SubscriptionPlansManager(props: Props) {
             <button className={`${styles.button} ${styles.buttonSoft}`} type="button" onClick={() => { resetDraft(); setNewPlanOpen(false); setMessage(""); }}>Cancelar</button>
             <button className={styles.button} type="submit" disabled={!props.services.length || !draft.serviceId || !totalSessionsValid || !installmentDiscountValid}>{editingPlan ? "Salvar alterações" : "Criar plano"}</button>
           </div>
+          </section>
+          <section className={`${styles.formWide} ${styles.externalLinkPanel}`} hidden={planFormTab !== "INFO"}>
+            <div className={styles.externalLinkField}>
+              <Field label="Link Externo"><input name="external_link" type="url" inputMode="url" value={planExternalLink} onChange={(event) => setPlanExternalLink(event.target.value)} readOnly={!planExternalLinkEditing} placeholder="https://..." /></Field>
+              <div className={styles.externalLinkActions}>
+                <button type="button" className={styles.iconButton} aria-label="Editar link externo" title="Editar link externo" onClick={() => setPlanExternalLinkEditing(true)}><Pencil size={17} aria-hidden="true" /></button>
+                <button type={editingPlan ? "button" : "submit"} className={styles.iconButton} aria-label="Salvar link externo" title="Salvar link externo" disabled={editingPlan ? !planExternalLinkEditing : !props.services.length || !draft.serviceId || !totalSessionsValid || !installmentDiscountValid} onClick={editingPlan ? () => void savePlanExternalLink() : undefined}><Save size={17} aria-hidden="true" /></button>
+              </div>
+            </div>
+            <small className={styles.externalLinkHelp}><ExternalLink size={14} aria-hidden="true" /> O link externo fica associado a este plano de assinatura.</small>
+          </section>
         </div>
       </form>
     </div>}

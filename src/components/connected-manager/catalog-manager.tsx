@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Trash2, X } from "lucide-react";
+import { ExternalLink, Pencil, Save, Trash2, X } from "lucide-react";
 import { PageHeader } from "@/components/ui";
 import type { loadCatalogData } from "./server";
 import type { AwaitedReturn } from "./utility-types";
@@ -14,6 +14,7 @@ import styles from "./connected-manager.module.css";
 import { CATALOG_AUDIENCES, audienceLabel, type CatalogAudience, hasAudience } from "@/lib/catalog-audiences";
 import type { ProductKey } from "@/lib/product-context";
 import { showManagerError } from "@/components/manager-error-dialog";
+import { normalizeExternalLink } from "@/lib/external-links";
 
 type CatalogAudienceRecord = AwaitedReturn<typeof loadCatalogData>["organizationAudiences"][number];
 type Props = Omit<AwaitedReturn<typeof loadCatalogData>, "organizationAudiences"> & {
@@ -47,6 +48,9 @@ export function CatalogManager(props: Props) {
   const [message, setMessage] = useState("");
   const [tab, setTab] = useState<CatalogTab>("SERVICES");
   const [serviceForm, setServiceForm] = useState<ServiceRecord | "new" | null>(null);
+  const [serviceFormTab, setServiceFormTab] = useState<"SERVICE" | "INFO">("SERVICE");
+  const [serviceExternalLink, setServiceExternalLink] = useState("");
+  const [serviceExternalLinkEditing, setServiceExternalLinkEditing] = useState(false);
   const [serviceAvailability, setServiceAvailability] = useState<NonNullable<ServiceRecord["availability"]>>("CLIENT");
   const [serviceHasOffers, setServiceHasOffers] = useState(false);
   const [servicePrice, setServicePrice] = useState("");
@@ -115,6 +119,9 @@ export function CatalogManager(props: Props) {
 
   function openServiceForm(item: ServiceRecord | "new") {
     setServiceForm(item);
+    setServiceFormTab("SERVICE");
+    setServiceExternalLink(item === "new" ? "" : item.external_link ?? "");
+    setServiceExternalLinkEditing(item === "new");
     setServiceAvailability(item === "new" ? "CLIENT" : item.availability ?? "CLIENT");
     const price = item === "new" ? "" : centsInput(item.price_cents);
     const duration = item === "new" ? "30" : String(item.duration_minutes);
@@ -157,9 +164,14 @@ export function CatalogManager(props: Props) {
     const data = new FormData(event.currentTarget);
     const editing = serviceForm === "new" || serviceForm === null ? null : serviceForm;
     const isInternal = serviceAvailability === "INTERNAL";
+    const name = String(data.get("name") ?? "").trim();
+    if (name.length < 2 || name.length > 120) { showManagerError("Informe um nome entre 2 e 120 caracteres."); setServiceFormTab("SERVICE"); return; }
+    let externalLink: string | null;
+    try { externalLink = normalizeExternalLink(serviceExternalLink); }
+    catch (cause) { showManagerError(cause instanceof Error ? cause.message : "Confira o link externo."); setServiceFormTab("INFO"); return; }
     const normalizedOffers: ServiceOfferRecord[] = [];
     if (serviceHasOffers) {
-      if (serviceOffers.length < 2) { showManagerError("Adicione pelo menos duas ofertas para ativar esta opção."); return; }
+      if (serviceOffers.length < 2) { showManagerError("Adicione pelo menos duas ofertas para ativar esta opção."); setServiceFormTab("SERVICE"); return; }
       try {
         for (const [index, offer] of serviceOffers.entries()) {
           const name = offer.name.trim();
@@ -168,20 +180,43 @@ export function CatalogManager(props: Props) {
           if (!Number.isInteger(duration) || duration < 5 || duration > 720) throw new Error("Informe uma duração entre 5 e 720 minutos para cada oferta.");
           normalizedOffers.push({ id: `offer-${index + 1}`, name, price_cents: centsFromInput(offer.price), duration_minutes: duration, description: offer.description.trim() || null });
         }
-      } catch (cause) { showManagerError(cause instanceof Error ? cause.message : "Confira os dados das ofertas."); return; }
+      } catch (cause) { showManagerError(cause instanceof Error ? cause.message : "Confira os dados das ofertas."); setServiceFormTab("SERVICE"); return; }
     }
     let priceCents: number;
     try { priceCents = serviceHasOffers ? normalizedOffers[0].price_cents : centsFromInput(servicePrice); }
-    catch { showManagerError("Informe um preço válido."); return; }
+    catch { showManagerError("Informe um preço válido."); setServiceFormTab("SERVICE"); return; }
     const durationMinutes = serviceHasOffers ? normalizedOffers[0].duration_minutes : Number(serviceDuration);
+    if (!serviceHasOffers && (!Number.isInteger(durationMinutes) || durationMinutes < 5 || durationMinutes > 720)) { showManagerError("Informe uma duração entre 5 e 720 minutos."); setServiceFormTab("SERVICE"); return; }
     const description = serviceHasOffers ? normalizedOffers[0].description : serviceDescription.trim() || null;
-    const payload = { organization_id: organizationId, name: String(data.get("name") ?? "").trim(), description, price_cents: priceCents, duration_minutes: durationMinutes, offers: serviceHasOffers ? normalizedOffers : [], audiences: isInternal ? [] : audiencesFromForm(data), accepts_subscription: isInternal ? false : data.get("accepts_subscription") === "on", accepts_online_payment: isInternal ? false : data.get("accepts_online_payment") === "on", availability: serviceAvailability };
-    if (!hasAudience(payload.audiences) && !isInternal) { showManagerError("Selecione pelo menos um público."); return; }
+    const payload = { organization_id: organizationId, name, description, external_link: externalLink, price_cents: priceCents, duration_minutes: durationMinutes, offers: serviceHasOffers ? normalizedOffers : [], audiences: isInternal ? [] : audiencesFromForm(data), accepts_subscription: isInternal ? false : data.get("accepts_subscription") === "on", accepts_online_payment: isInternal ? false : data.get("accepts_online_payment") === "on", availability: serviceAvailability };
+    if (!hasAudience(payload.audiences) && !isInternal) { showManagerError("Selecione pelo menos um público."); setServiceFormTab("SERVICE"); return; }
     const saved = await runMutation(setMessage, async () => {
       const client = connectedClient();
       await assertResult(editing ? await client.from("services").update(payload).eq("id", editing.id).eq("organization_id", organizationId) : await client.from("services").insert(payload));
     }, serviceCopy(editing ? "Serviço atualizado." : "Serviço criado.", isMusicPro));
     if (saved) { setServiceForm(null); setServiceHasOffers(false); setServiceOffers([]); router.refresh(); }
+  }
+
+  async function saveServiceExternalLink() {
+    if (!serviceForm || serviceForm === "new") return;
+    let externalLink: string | null;
+    try { externalLink = normalizeExternalLink(serviceExternalLink); }
+    catch (cause) { showManagerError(cause instanceof Error ? cause.message : "Confira o link externo."); return; }
+    const saved = await runMutation(setMessage, async () => {
+      const result = await connectedClient().from("services")
+        .update({ external_link: externalLink })
+        .eq("id", serviceForm.id)
+        .eq("organization_id", organizationId)
+        .select("id")
+        .maybeSingle();
+      await assertResult(result);
+      if (!result.data) throw new Error("O serviço não foi encontrado neste estabelecimento.");
+    }, "Link externo salvo.");
+    if (saved) {
+      setServiceForm({ ...serviceForm, external_link: externalLink });
+      setServiceExternalLinkEditing(false);
+      router.refresh();
+    }
   }
 
   async function savePackage(event: FormEvent<HTMLFormElement>) {
@@ -229,9 +264,14 @@ export function CatalogManager(props: Props) {
 
     {serviceForm && <div className={styles.modalLayer} role="presentation">
       <button className={styles.modalBackdrop} type="button" aria-label={serviceCopy("Fechar cadastro de serviço", isMusicPro)} onClick={() => setServiceForm(null)} />
-      <form className={`${styles.modal} ${styles.serviceModal}`} role="dialog" aria-modal="true" aria-label={serviceForm === "new" ? serviceCopy("Adicionar serviço", isMusicPro) : serviceCopy("Editar serviço", isMusicPro)} onSubmit={saveService} key={serviceForm === "new" ? "new" : serviceForm.id}>
+      <form className={`${styles.modal} ${styles.serviceModal}`} role="dialog" aria-modal="true" aria-label={serviceForm === "new" ? serviceCopy("Adicionar serviço", isMusicPro) : serviceCopy("Editar serviço", isMusicPro)} onSubmit={saveService} noValidate key={serviceForm === "new" ? "new" : serviceForm.id}>
         <header className={styles.modalHeader}><div><small>{isMusicPro ? "Cadastro de Cursos" : "Cadastro de serviços"}</small><h2>{serviceForm === "new" ? serviceCopy("Adicionar serviço", isMusicPro) : serviceCopy("Editar serviço", isMusicPro)}</h2></div><button className={styles.modalClose} type="button" aria-label="Fechar" onClick={() => setServiceForm(null)}><X size={19} /></button></header>
+        <div className={styles.modalTabs} role="tablist" aria-label="Informações do serviço">
+          <button type="button" role="tab" aria-selected={serviceFormTab === "SERVICE"} className={serviceFormTab === "SERVICE" ? styles.modalTabActive : undefined} onClick={() => setServiceFormTab("SERVICE")}>{serviceCopy("Serviço", isMusicPro)}</button>
+          <button type="button" role="tab" aria-selected={serviceFormTab === "INFO"} className={serviceFormTab === "INFO" ? styles.modalTabActive : undefined} onClick={() => setServiceFormTab("INFO")}>+ Informações</button>
+        </div>
         <div className={styles.form}>
+          <section className={styles.modalFormPanel} hidden={serviceFormTab !== "SERVICE"}>
           <div className={`${styles.serviceNameOfferRow} ${styles.formWide}`}>
             <Field label="Nome"><input name="name" required minLength={2} defaultValue={serviceForm === "new" ? "" : serviceForm.name} /></Field>
             <div className={styles.serviceOfferToggleField}>
@@ -271,6 +311,17 @@ export function CatalogManager(props: Props) {
           <Field label={isMusicPro ? "Disponibilidade no app do estudante" : "Disponibilidade no app do Cliente"} wide><select aria-label={isMusicPro ? "Disponibilidade no app do estudante" : "Disponibilidade no app do Cliente"} value={serviceAvailability} onChange={(event) => setServiceAvailability(event.target.value as NonNullable<ServiceRecord["availability"]>)}><option value="CLIENT">Sim — {isMusicPro ? "estudante" : "cliente"} pode escolher</option><option value="HIDDEN">Não — somente gestão</option><option value="INTERNAL">Interno — apenas comissão</option></select></Field>
           <div className={styles.formWide}><span className={styles.muted}>Público</span><div className={styles.inlineMeta}>{activeAudiences.map((audience) => <label className={styles.check} key={audience.audience_key}><input type="checkbox" name="audience" value={audience.audience_key} disabled={serviceAvailability === "INTERNAL"} defaultChecked={serviceForm !== "new" && serviceForm.audiences.includes(audience.audience_key)} />{audienceLabel(audience.audience_key, activeAudiences)}</label>)}</div></div>
           <div className={`${styles.commercialToggles} ${styles.formWide}`}><CommercialToggle name="accepts_subscription" label="Aceita assinatura" defaultChecked={serviceForm !== "new" && (serviceForm.accepts_subscription ?? false)} disabled={serviceAvailability === "INTERNAL"} help={serviceCopy(serviceAvailability === "INTERNAL" ? "Serviço interno não permite assinatura." : "Permite assinatura futura deste serviço.", isMusicPro)} /><CommercialToggle name="accepts_online_payment" label="Aceita pagamento online" defaultChecked={serviceForm !== "new" && (serviceForm.accepts_online_payment ?? false)} disabled={serviceAvailability === "INTERNAL"} help={serviceAvailability === "INTERNAL" ? "Serviço interno não permite pagamento online." : "Permite configurar sinal ou pagamento integral futuro."} /></div>
+          </section>
+          <section className={`${styles.formWide} ${styles.externalLinkPanel}`} hidden={serviceFormTab !== "INFO"}>
+            <div className={styles.externalLinkField}>
+              <Field label="Link Externo"><input type="url" inputMode="url" value={serviceExternalLink} onChange={(event) => setServiceExternalLink(event.target.value)} readOnly={!serviceExternalLinkEditing} placeholder="https://..." /></Field>
+              <div className={styles.externalLinkActions}>
+                <button type="button" className={styles.iconButton} aria-label="Editar link externo" title="Editar link externo" onClick={() => setServiceExternalLinkEditing(true)}><Pencil size={17} aria-hidden="true" /></button>
+                <button type={serviceForm === "new" ? "submit" : "button"} className={styles.iconButton} aria-label="Salvar link externo" title="Salvar link externo" disabled={serviceForm !== "new" && !serviceExternalLinkEditing} onClick={serviceForm === "new" ? undefined : () => void saveServiceExternalLink()}><Save size={17} aria-hidden="true" /></button>
+              </div>
+            </div>
+            <small className={styles.externalLinkHelp}><ExternalLink size={14} aria-hidden="true" /> O link aparece para clientes junto ao serviço publicado no app.</small>
+          </section>
         </div>
         <footer className={styles.toolbarGroup}><button className={`${styles.button} ${styles.buttonSoft}`} type="button" onClick={() => setServiceForm(null)}>Cancelar</button><button className={styles.button} type="submit">{serviceCopy(serviceForm === "new" ? "Cadastrar serviço" : "Salvar serviço", isMusicPro)}</button></footer>
       </form>

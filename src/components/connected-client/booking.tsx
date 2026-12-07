@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarDays, Camera, Check, Clock3, LoaderCircle, Scissors, ShieldCheck, UserRound, X } from "lucide-react";
+import { CalendarDays, Camera, Check, Clock3, ExternalLink, LoaderCircle, Scissors, ShieldCheck, UserRound, X } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -38,6 +38,8 @@ import { APPOINTMENT_SCHEDULE_CONFLICT_MESSAGE } from "@/lib/appointment-errors"
 import { showManagerError } from "@/components/manager-error-dialog";
 import { CATALOG_AUDIENCES, audienceLabel, filterByAudience, type CatalogAudience } from "@/lib/catalog-audiences";
 import { clientVocabulary } from "@/components/connected-client/vocabulary";
+import { InternalLinkModal } from "@/components/connected-client/internal-link-modal";
+import { safeExternalLink } from "@/lib/external-links";
 
 type Draft = {
   choiceId: string;
@@ -126,6 +128,7 @@ function BookingContent() {
   const [step, setStep] = useState(1);
   const [choiceId, setChoiceId] = useState("");
   const [selectedOfferId, setSelectedOfferId] = useState("");
+  const [externalLinkUrl, setExternalLinkUrl] = useState<string | null>(null);
   const [offerDialogChoiceId, setOfferDialogChoiceId] = useState("");
   const [pendingOfferId, setPendingOfferId] = useState("");
   const [subscriptionSessionId, setSubscriptionSessionId] = useState<string | null>(null);
@@ -222,16 +225,18 @@ function BookingContent() {
   const isFreeSubscriptionBooking = Boolean(isSubscriptionBooking && subscriptionBookingContext?.scheduling_mode === "FREE");
   const subscriptionChoice = useMemo<CatalogChoice | null>(() => {
     const service = subscriptionBookingContext?.services[0];
+    const publicService = service ? context?.services.find((item) => item.id === service.id) : null;
     return service ? {
       id: service.id,
       kind: "SERVICE",
       name: service.name,
       description: service.description,
+      externalLink: publicService?.external_link ?? null,
       priceCents: service.price_cents,
       durationMinutes: service.duration_minutes,
       audiences: [],
     } : null;
-  }, [subscriptionBookingContext]);
+  }, [context, subscriptionBookingContext]);
   const baseChoice = useMemo(() => choices.find((item) => item.id === choiceId)
     ?? (isSubscriptionBooking && subscriptionChoice?.id === choiceId ? subscriptionChoice : null),
   [choiceId, choices, isSubscriptionBooking, subscriptionChoice]);
@@ -241,6 +246,10 @@ function BookingContent() {
     ? { ...baseChoice, name: `${baseChoice.name} — ${selectedOfferName}`, description: selectedOffer.description, priceCents: selectedOffer.priceCents, durationMinutes: selectedOffer.durationMinutes, offerId: selectedOffer.id }
     : baseChoice, [baseChoice, selectedOffer, selectedOfferName]);
   const offerDialogChoice = choices.find((item) => item.id === offerDialogChoiceId && item.kind === "SERVICE") ?? null;
+  const serviceExternalLink = choice?.kind === "SERVICE"
+    && (!baseChoice?.offers?.length || Boolean(selectedOffer))
+    ? safeExternalLink(choice.externalLink)
+    : null;
   const currentSelections = useCallback(() => subscriptionSelections.length ? subscriptionSelections : choice ? bookingSelection(choice) : [], [choice, subscriptionSelections]);
   const resetBookingHold = useCallback((options?: { clearSlot?: boolean; refreshAvailability?: boolean }) => {
     setBookingHold(null);
@@ -827,7 +836,7 @@ function BookingContent() {
     <dialog
       ref={dialogRef}
       open
-      className={styles.bookingDialog}
+      className={`${styles.bookingDialog} ${externalLinkUrl ? styles.bookingDialogExternalLink : ""}`}
       aria-modal="true"
       aria-labelledby="booking-step-title"
       aria-describedby={stepDescription ? "booking-step-description" : undefined}
@@ -929,6 +938,7 @@ function BookingContent() {
                     );
                   })}
                 </div>
+                {serviceExternalLink && <button type="button" className={styles.bookingLinkTrigger} onClick={() => setExternalLinkUrl(serviceExternalLink)}><ExternalLink size={16} aria-hidden="true" /> Ver informações do serviço</button>}
               </>
             )}
           </section>
@@ -1094,21 +1104,22 @@ function BookingContent() {
 
       {offerDialogChoice && <div className={styles.offerDialogLayer} role="presentation"><button className={styles.offerDialogBackdrop} type="button" aria-label="Fechar seleção de ofertas" onClick={() => { setOfferDialogChoiceId(""); setPendingOfferId(""); setChoiceId(""); setSelectedOfferId(""); }} /><section className={styles.offerDialog} role="dialog" aria-modal="true" aria-labelledby="service-offer-title"><span className={styles.choiceKind}>Escolha da oferta</span><h2 id="service-offer-title">{offerDialogChoice.name}</h2><p>Selecione a opção que deseja agendar.</p><div className={styles.offerDialogOptions}>{offerDialogChoice.offers?.map((offer, index) => <label key={offer.id} className={pendingOfferId === offer.id ? styles.offerDialogOptionSelected : styles.offerDialogOption}><input type="radio" name="service-offer" value={offer.id} checked={pendingOfferId === offer.id} onChange={() => setPendingOfferId(offer.id)} /><span><strong>{offer.name?.trim() || `Oferta ${index + 1}`}</strong><small>{offer.description || "Detalhes desta oferta"}</small><em>{offer.durationMinutes} min <b>{formatMoney(offer.priceCents, organization.currency)}</b></em></span></label>)}</div><footer><button type="button" className={styles.secondaryButton} onClick={() => { setOfferDialogChoiceId(""); setPendingOfferId(""); setChoiceId(""); setSelectedOfferId(""); }}>Voltar</button><button type="button" className={styles.primaryButton} disabled={!pendingOfferId} onClick={() => { setSelectedOfferId(pendingOfferId); setOfferDialogChoiceId(""); setPendingOfferId(""); }}>Escolher oferta</button></footer></section></div>}
 
-      <footer className={styles.bookingDialogFooter}>
+      <footer className={`${styles.bookingDialogFooter} ${step === 1 && choice ? styles.bookingDialogFooterSelected : ""}`}>
         <span>{choice && <><small>{choice.name}</small><strong>{formatMoney(choice.priceCents, organization.currency)}</strong></>}</span>
         <div>
-          {step === 1 ? (
+          {step === 1 && !choice ? (
             <Link href={exitHref} className={styles.secondaryButton}>Cancelar</Link>
-          ) : (
+          ) : step > 1 ? (
             <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => void backFromCurrentStep()}>Voltar</button>
-          )}
+          ) : null}
           {step < 4 ? (
-            <button type="button" className={styles.primaryButton} disabled={!canContinue || busy} onClick={() => step === 3 ? void protectBookingForReview() : setStep((current) => current + 1)}>{busy && step === 3 ? <><LoaderCircle className={styles.spin} /> Protegendo…</> : "Continuar"}</button>
+            <button type="button" className={styles.primaryButton} disabled={!canContinue || busy} onClick={() => step === 3 ? void protectBookingForReview() : setStep((current) => current + 1)}>{busy && step === 3 ? <><LoaderCircle className={styles.spin} /> Protegendo…</> : step === 1 ? "Avançar" : "Continuar"}</button>
           ) : user ? (
             <button type="button" className={styles.primaryButton} disabled={busy || !accepted} onClick={() => void confirmBooking()}>{busy ? <><LoaderCircle className={styles.spin} /> Processando…</> : "Confirmar agendamento"}</button>
           ) : null}
         </div>
       </footer>
+      {externalLinkUrl && <InternalLinkModal url={externalLinkUrl} title={choice?.name ?? "Informações do serviço"} withinBooking onClose={() => setExternalLinkUrl(null)} />}
     </dialog>
   );
 }

@@ -35,6 +35,7 @@ export type PublicService = {
   id: string;
   name: string;
   description: string | null;
+  external_link?: string | null;
   price_cents: number;
   duration_minutes: number;
   offers?: Array<{ id: string; name?: string; price_cents: number; duration_minutes: number; description: string | null }>;
@@ -157,6 +158,7 @@ export type CatalogChoice = {
   audiences: readonly CatalogAudience[];
   offers?: Array<{ id: string; name?: string; priceCents: number; durationMinutes: number; description: string | null }>;
   offerId?: string;
+  externalLink?: string | null;
 };
 
 export type BookingSelection =
