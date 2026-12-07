@@ -1061,10 +1061,9 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
           </div>}
           {subscriptionDetailsLoaded && activePlanTab === "agenda" && <div className={styles.activePlanTableWrap}>
             <table className={styles.activePlanTable}>
-              <thead><tr><th>Sessão</th><th>Data/hora</th><th>Profissional</th><th>Status</th><th>Ações</th></tr></thead>
+              <thead><tr><th>Sessão</th><th>Ações</th><th>Data/hora</th><th>Profissional</th><th>Status</th></tr></thead>
               <tbody>{agendaRows.map((item) => <tr key={item.id}>
-                <td>{String(item.number).padStart(2, "0")}</td><td>{formatDateTime(item.date, timezone)}</td><td>{item.professional}</td>
-                <td><span className={styles.activePlanStatus} style={{ color: item.tone, background: `${item.tone}18` }}>{item.status}</span></td>
+                <td>{String(item.number).padStart(2, "0")}</td>
                 <td><div className={styles.activePlanActions}>
                   {item.showBookAction && <button
                     className={styles.activePlanBookingButton}
@@ -1091,6 +1090,8 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
                     }}><CalendarClock size={17} aria-hidden="true" /></button> : <button type="button" disabled aria-label={`Reagendar sessão ${item.number}`} title="Este plano não permite reagendamento pelo cliente"><CalendarClock size={17} aria-hidden="true" /></button>}
                   </>}
                 </div></td>
+                <td>{formatDateTime(item.date, timezone)}</td><td>{item.professional}</td>
+                <td><span className={styles.activePlanStatus} style={{ color: item.tone, background: `${item.tone}18` }}>{item.status}</span></td>
               </tr>)}</tbody>
             </table>
             {!agendaRows.length && <p className={styles.subscriptionHint}>Nenhuma sessão cadastrada.</p>}

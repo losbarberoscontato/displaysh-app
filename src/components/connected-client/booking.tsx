@@ -972,6 +972,7 @@ function BookingContent() {
                           setBarberId(item.id);
                           setStartsAt("");
                           holdRequestKeyRef.current = "";
+                          if (isSubscriptionBooking) setStep(3);
                         }}
                       >
                         <span>{item.avatar_url ? <Image src={item.avatar_url} alt="" width={42} height={42} sizes="42px" /> : item.name.slice(0, 2).toUpperCase()}</span>
