@@ -198,7 +198,7 @@ export function AdminControlPlane({ data }: { data: AdminControlPlaneData }) {
       if (!supabase) throw new Error("Supabase não configurado.");
       const result = await supabase.rpc("publish_platform_contracts_price", {
         p_product_key: contractsProduct, p_monthly_price_cents: 870,
-        p_stripe_test_price_id: contractsTestId.trim(), p_stripe_live_price_id: contractsLiveId.trim(),
+        p_stripe_test_price_id: contractsTestId.trim(), p_stripe_live_price_id: contractsLiveId.trim() || null,
         p_contract_version: contractsVersion.trim(), p_contract_body: contractsBody.trim(),
       });
       if (result.error) throw new Error(result.error.message);
@@ -268,14 +268,14 @@ export function AdminControlPlane({ data }: { data: AdminControlPlaneData }) {
           </form>
           <form onSubmit={(event) => void publishContractsPrice(event)}>
             <h3>Contratos por sistema</h3>
-            <p>Mensalidade fixa de R$ 8,70. Informe os IDs de Price mensal em BRL no Stripe e publique o aditivo.</p>
+            <p>Mensalidade fixa de R$ 8,70. Informe o Price mensal de teste em BRL; o Price de produção é opcional até a ativação desse ambiente.</p>
             <label>Sistema <select value={contractsProduct} onChange={(event) => setContractsProduct(event.target.value)}><option value="los-barberos">Los Barberos</option><option value="le-gras">Le Gras</option><option value="pro-stetic">Pro Stetic</option><option value="music-pro">Music Pro</option><option value="ateliepro">AteliePro</option></select></label>
             <label>Stripe Price ID de teste <input value={contractsTestId} onChange={(event) => setContractsTestId(event.target.value)} required /></label>
-            <label>Stripe Price ID de produção <input value={contractsLiveId} onChange={(event) => setContractsLiveId(event.target.value)} required /></label>
+            <label>Stripe Price ID de produção (opcional) <input value={contractsLiveId} onChange={(event) => setContractsLiveId(event.target.value)} /></label>
             <label>Versão do aditivo <input value={contractsVersion} onChange={(event) => setContractsVersion(event.target.value)} required /></label>
             <label>Texto do aditivo <textarea value={contractsBody} onChange={(event) => setContractsBody(event.target.value)} minLength={20} required /></label>
             <button type="submit" disabled={moduleSaving === "contracts"}>Publicar Contratos</button>
-            {(data.contractsPrices ?? []).filter((price) => price.product_key === contractsProduct && !price.retired_at).map((price) => <p key={price.id}>Vigente: {formatModuleCents(price.monthly_price_cents)}/mês · {price.contract_version} · {new Date(price.published_at).toLocaleDateString("pt-BR")}<br />Teste: {price.stripe_test_price_id} · Produção: {price.stripe_live_price_id}</p>)}
+            {(data.contractsPrices ?? []).filter((price) => price.product_key === contractsProduct && !price.retired_at).map((price) => <p key={price.id}>Vigente: {formatModuleCents(price.monthly_price_cents)}/mês · {price.contract_version} · {new Date(price.published_at).toLocaleDateString("pt-BR")}<br />Teste: {price.stripe_test_price_id} · Produção: {price.stripe_live_price_id ?? "não configurada (modo de teste)"}</p>)}
           </form>
         </section>
 

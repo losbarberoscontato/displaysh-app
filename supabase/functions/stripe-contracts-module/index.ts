@@ -24,7 +24,7 @@ type BillingContext = {
   idempotency_key: string;
   subscription_id: string;
   base_price_id: string;
-  price_id: string;
+  price_id: string | null;
   existing_item_id: string | null;
   charge_starts_at: string | null;
   monthly_price_cents: number;
@@ -70,6 +70,9 @@ Deno.serve((request) => {
     });
     if (context.already_done) {
       return json(request, { enabled: context.enabled, alreadyDone: true });
+    }
+    if (!context.price_id) {
+      throw new IntegrationError(409, "CONTRACTS_PRICE_NOT_CONFIGURED_FOR_STRIPE_MODE");
     }
 
     const stripe = stripeClient();
