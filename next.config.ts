@@ -21,6 +21,7 @@ const securityHeaders = [
     key: "Content-Security-Policy",
     value: [
       "default-src 'self'",
+      "frame-src 'self' blob:",
       "base-uri 'self'",
       "object-src 'none'",
       "frame-ancestors 'none'",

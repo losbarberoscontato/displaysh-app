@@ -12,6 +12,7 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { subscriptionDisplayStatus, subscriptionDisplayStatusLabels } from "@/lib/subscription-display-status";
 import styles from "./connected-client.module.css";
 import { InternalLinkModal } from "./internal-link-modal";
+import { ContractPdfViewer } from "@/components/contracts/contract-pdf-viewer";
 import { safeExternalLink } from "@/lib/external-links";
 import { customerContractFields, type ContractAcceptanceMode } from "@/lib/contract-model";
 
@@ -1176,7 +1177,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
             {(row.contract_body_snapshot || contractDocuments.some((document) => document.subscription_id === row.id && document.rendered_text)) && <button type="button" className={styles.activePlanContractButton} aria-expanded={contractPdfOpenFor === row.id} onClick={() => setContractPdfOpenFor((current) => current === row.id ? null : row.id)}>
               {contractPdfOpenFor === row.id ? "Fechar contrato em PDF" : "Abrir contrato em PDF"}
             </button>}
-            {contractPdfOpenFor === row.id && <iframe className={styles.activePlanContractPdf} title={`Contrato de ${row.plan?.name ?? "assinatura"}`} src={`/api/contracts/pdf?subscriptionId=${encodeURIComponent(row.id)}`} />}
+            {contractPdfOpenFor === row.id && <ContractPdfViewer className={styles.activePlanContractPdf} title={`Contrato de ${row.plan?.name ?? "assinatura"}`} src={`/api/contracts/pdf?subscriptionId=${encodeURIComponent(row.id)}`} />}
           </div>}
         </section>
       </article>

@@ -4,6 +4,7 @@ import { useMemo, useState, useEffect, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarClock, CalendarDays, CalendarPlus, Check, ChevronDown, CircleDollarSign, Clock3, Pencil, Plus, Save, Trash2, UserRound, UserPlus, X } from "lucide-react";
 import { PageHeader } from "@/components/ui";
+import { ContractPdfViewer } from "@/components/contracts/contract-pdf-viewer";
 import type { loadCustomersData } from "./server";
 import type { AwaitedReturn } from "./utility-types";
 import type { CustomerRecord } from "./types";
@@ -3106,7 +3107,7 @@ export function CustomersManager({
                     {controlledEvidence && <button className={`${styles.button} ${styles.buttonSoft}`} type="button" onClick={() => void openContractEvidence()}>{controlledEvidence.kind === "SELFIE" ? "Abrir foto do rosto" : "Abrir documento"}</button>}
                   </div>
                   {controlledEvidence && <p><small>Comprovante enviado em {new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: timezone }).format(new Date(controlledEvidence.created_at))}.</small></p>}
-                  {contractPdfOpenFor === subscriptionControlId && <iframe className={styles.subscriptionContractPdf} title="Contrato da assinatura" src={`/api/contracts/pdf?subscriptionId=${encodeURIComponent(subscriptionControlId)}`} />}
+                  {contractPdfOpenFor === subscriptionControlId && <ContractPdfViewer className={styles.subscriptionContractPdf} title="Contrato da assinatura" src={`/api/contracts/pdf?subscriptionId=${encodeURIComponent(subscriptionControlId)}`} />}
                 </section>}
                 {subscriptionControlTab === "SESSIONS" && <div className={styles.subscriptionControlLegend}><span><i className={styles.subscriptionDotAvailable} />Em aberto</span><span><i className={styles.subscriptionDotScheduled} />Agendada</span><span><i className={styles.subscriptionDotCompleted} />Concluída</span><span><i className={styles.subscriptionDotCanceled} />Cancelada</span></div>}
                 {isBundlePlan && subscriptionControlTab === "SUMMARY" && <section className={styles.subscriptionBundleReview}>
