@@ -188,7 +188,7 @@ export async function loadCustomersData() {
       .limit(MANAGER_ROW_LIMIT),
     supabase
       .from("customer_subscription_cancellation_requests")
-      .select("id,organization_id,subscription_id,customer_id,status,reason,observations,last_session_id,last_cycle_id,requested_at")
+      .select("id,organization_id,subscription_id,customer_id,status,reason,observations,last_session_id,last_bundle_session_id,last_cycle_id,requested_at")
       .eq("organization_id", organizationId)
       .eq("status", "PENDING")
       .order("requested_at", { ascending: false })

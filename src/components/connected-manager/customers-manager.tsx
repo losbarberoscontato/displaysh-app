@@ -177,7 +177,7 @@ function localDateTimeInputs(value: Date, timezone: string) {
 
 const subscriptionFilterLabels: Record<SubscriptionFilter, string> = {
   ALL: "Todas as assinaturas",
-  cancellationPending: "Cancelamento pendente",
+  cancellationPending: "Solicitado Cancelamento",
   active: "Ativas",
   pending: "Pendentes",
   due: "À Vencer",
@@ -1241,7 +1241,7 @@ export function CustomersManager({
       reason: request ? String(request.reason) : "",
       observations: request ? String(request.observations ?? "") : "",
       lastCycleId: "",
-      lastSessionId: "__none__",
+      lastSessionId: request ? String(request.last_bundle_session_id ?? request.last_session_id ?? "__none__") : "__none__",
       lastInstallmentId: "__none__",
       keepAvailableSessions: "",
       keepFutureInstallments: "",
@@ -3087,6 +3087,9 @@ export function CustomersManager({
           const financeCycles = upfront && cycles.length > 0 ? [firstOpenCycle ?? cycles[0]] : cycles;
           const cancellationRequest = subscriptionCancellationRequests.find((request) => String(request.subscription_id) === subscriptionControlId);
           const cancellationReasons: Record<string, string> = { FINANCIAL_DIFFICULTY: "Dificuldade Financeira", LACK_OF_TIME: "Falta de tempo", ADDRESS_CHANGE: "Mudança de endereço", OTHER: "Outros" };
+          const cancellationSummaryStatus = subscriptionDisplayStatus(subscription, cycles, todayInOrganization, Boolean(cancellationRequest));
+          const requestedLastSessionId = String(cancellationRequest?.last_bundle_session_id ?? cancellationRequest?.last_session_id ?? "");
+          const requestedLastSession = (isBundlePlan ? bundleSessions : sessions).find((session) => String(session.id) === requestedLastSessionId);
           return <>
           <div className="modal-layer" role="presentation">
             <button className="modal-layer__backdrop" type="button" aria-label="Fechar controle da assinatura" onClick={() => { setSubscriptionCycleDeleteTarget(null); setSubscriptionBundleInstallmentDeleteTarget(null); setSubscriptionInstallmentEdit(null); setSubscriptionControlId(null); }} />
@@ -3320,16 +3323,16 @@ export function CustomersManager({
                 {subscriptionControlTab === "SUMMARY" && !isBundlePlan && <section className={styles.subscriptionBundleReview}>
                   <h3>Resumo da assinatura</h3>
                   <p><strong>Plano:</strong> {plan?.name ?? "Plano"} · <strong>Serviço:</strong> {subscriptionPlanServices.filter((item) => String(item.plan_version_id) === String(version?.id)).map((item) => String(item.service_name_snapshot ?? "Serviço")).join(", ") || "Não informado"}</p>
-                  <p><strong>Status:</strong> {String(subscription.status)} · <strong>Início:</strong> {formatBundleDate(String(subscription.start_date ?? ""))} · <strong>Vencimento:</strong> {formatBundleDate(String(subscription.first_due_date ?? ""))}</p>
+                  <p><strong>Status:</strong> {subscriptionDisplayStatusLabels[cancellationSummaryStatus]} · <strong>Início:</strong> {formatBundleDate(String(subscription.start_date ?? ""))} · <strong>Vencimento:</strong> {formatBundleDate(String(subscription.first_due_date ?? ""))}</p>
                   <p><strong>Agendamento:</strong> {String(version?.scheduling_mode) === "FIXED" ? "Fixo" : "Livre"} · <strong>Sessões por período:</strong> {String(version?.sessions_per_cycle ?? "—")} · <strong>Periodicidade:</strong> {String((subscription.plan_version as { billing_period?: string } | null)?.billing_period ?? "—")}</p>
                   <p><strong>Valor por período:</strong> {formatCents(Number(version?.price_cents ?? 0))} · <strong>Quantidade de períodos:</strong> {String((subscription.plan_version as { duration_months?: number } | null)?.duration_months ?? "—")}</p>
                   {!isBundlePlan && String((subscription.plan_version as { scheduling_mode?: string } | null)?.scheduling_mode) === "FIXED" && <p>{String(subscription.fixed_schedule_start_date ?? "Data inicial não informada")} às {String(subscription.fixed_schedule_local_time ?? "Horário não informado").slice(0, 5)} · {barbers.find((barber) => barber.id === String(subscription.fixed_schedule_barber_id))?.display_name ?? "Profissional não informado"}</p>}
                 </section>}
-                {subscriptionControlTab === "SUMMARY" && !isBundlePlan && cancellationRequest && <section className={styles.subscriptionFixedSchedule}>
-                  <strong>Solicitação de cancelamento pendente</strong>
+                {subscriptionControlTab === "SUMMARY" && cancellationRequest && <section className={styles.subscriptionFixedSchedule}>
+                  <strong>Solicitado Cancelamento</strong>
                   <span>Motivo: {cancellationReasons[String(cancellationRequest.reason)] ?? String(cancellationRequest.reason)}</span>
                   {Boolean(cancellationRequest.observations) && <span>Observações: {String(cancellationRequest.observations)}</span>}
-                  <span>Última sessão solicitada: {sessions.find((session) => String(session.id) === String(cancellationRequest.last_session_id)) ? `Sessão ${String(sessions.find((session) => String(session.id) === String(cancellationRequest.last_session_id))?.session_number)}` : "Nenhuma sessão adicional"}</span>
+                  <span>Última sessão solicitada: {requestedLastSession ? `Sessão ${String(requestedLastSession.session_number)}` : "Nenhuma sessão adicional"}</span>
                 </section>}
                 {subscriptionControlTab === "SUMMARY" && (cancellationRequest || ["ACTIVE", "PENDING_PAYMENT"].includes(String(subscription.status))) && <div className={styles.toolbarGroup}>
                   <button type="button" className={`${styles.button} ${styles.buttonDanger}`} disabled={isBundlePlan && !bundleContract} onClick={() => void openSubscriptionCancellation(subscriptionControlId, cancellationRequest ?? null)}>
@@ -3374,7 +3377,7 @@ export function CustomersManager({
             <section className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="subscription-cancellation-manager-title">
               <header className={styles.modalHeader}><div><small>Controle da assinatura</small><h2 id="subscription-cancellation-manager-title">{request ? "Confirmar cancelamento solicitado" : "Cancelar assinatura"}</h2></div><button className={styles.modalClose} type="button" onClick={() => setSubscriptionCancellationDraft(null)} aria-label="Fechar"><X size={18} /></button></header>
               <form className={styles.form} onSubmit={(event) => void confirmSubscriptionCancellation(event)}>
-                {request && <div className={styles.formWide}><p><strong>Motivo:</strong> {{ FINANCIAL_DIFFICULTY: "Dificuldade Financeira", LACK_OF_TIME: "Falta de tempo", ADDRESS_CHANGE: "Mudança de endereço", OTHER: "Outros" }[String(request.reason)] ?? String(request.reason)}</p>{Boolean(request.observations) && <p><strong>Observações:</strong> {String(request.observations)}</p>}<p><strong>Última sessão solicitada:</strong> {relatedSessions.find((session) => String(session.id) === String(request.last_session_id)) ? `Sessão ${String(relatedSessions.find((session) => String(session.id) === String(request.last_session_id))?.session_number)}` : "Nenhuma sessão adicional"}</p></div>}
+                {request && <div className={styles.formWide}><p><strong>Motivo:</strong> {{ FINANCIAL_DIFFICULTY: "Dificuldade Financeira", LACK_OF_TIME: "Falta de tempo", ADDRESS_CHANGE: "Mudança de endereço", OTHER: "Outros" }[String(request.reason)] ?? String(request.reason)}</p>{Boolean(request.observations) && <p><strong>Observações:</strong> {String(request.observations)}</p>}<p><strong>Última sessão solicitada:</strong> {(() => { const sessionId = String(request.last_bundle_session_id ?? request.last_session_id ?? ""); const session = (isBundle ? relatedBundleSessions : relatedSessions).find((item) => String(item.id) === sessionId); return session ? `Sessão ${String(session.session_number)}` : "Nenhuma sessão adicional"; })()}</p></div>}
                 {!request && <><Field label="Motivo do cancelamento" wide><select required value={draft.reason} onChange={(event) => setSubscriptionCancellationDraft((current) => current ? { ...current, reason: event.target.value } : current)}><option value="">Selecione</option><option value="FINANCIAL_DIFFICULTY">Dificuldade Financeira</option><option value="LACK_OF_TIME">Falta de tempo</option><option value="ADDRESS_CHANGE">Mudança de endereço</option><option value="OTHER">Outros</option></select></Field>{draft.reason === "OTHER" && <Field label="Observações" wide><textarea required maxLength={2000} value={draft.observations} onChange={(event) => setSubscriptionCancellationDraft((current) => current ? { ...current, observations: event.target.value } : current)} /></Field>}</>}
                 {freeScheduling
                     ? <>

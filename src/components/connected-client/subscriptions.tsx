@@ -77,6 +77,7 @@ type CancellationRequest = {
   reason: string;
   observations: string | null;
   last_session_id: string | null;
+  last_bundle_session_id: string | null;
 };
 type CancellationDraft = { subscriptionId: string; reason: string; observations: string; lastSessionId: string };
 type BundleContract = {
@@ -221,6 +222,9 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   const [projectDetailsLoadedFor, setProjectDetailsLoadedFor] = useState("");
   const [cancellationRequests, setCancellationRequests] = useState<CancellationRequest[]>([]);
   const [cancellationDraft, setCancellationDraft] = useState<CancellationDraft | null>(null);
+  const [cancellationConfirmationFor, setCancellationConfirmationFor] = useState<string | null>(null);
+  const [cancellationActionBusy, setCancellationActionBusy] = useState(false);
+  const [cancellationFeedback, setCancellationFeedback] = useState("");
   const [plans, setPlans] = useState<AvailablePlan[]>([]);
   const [internalLinkUrl, setInternalLinkUrl] = useState<string | null>(null);
   const [projectOffers, setProjectOffers] = useState<ProjectOffer[]>([]);
@@ -259,9 +263,10 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
         .eq("customer_id", customer.id)
         .in("status", ["REQUESTED", "PENDING_PAYMENT", "ACTIVE", "CANCELED", "DECLINED", "EXPIRED"]),
       client.from("customer_subscription_cancellation_requests")
-        .select("id,subscription_id,status,reason,observations,last_session_id")
+        .select("id,subscription_id,status,reason,observations,last_session_id,last_bundle_session_id")
         .eq("organization_id", context.organization.id)
         .eq("customer_id", customer.id)
+        .eq("status", "PENDING")
         .order("requested_at", { ascending: false }),
       client
         .from("subscription_plans")
@@ -597,20 +602,59 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   }
   async function requestSubscriptionCancellation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!context || !cancellationDraft) return;
+    if (!context || !cancellationDraft || cancellationActionBusy) return;
     const client = getSupabaseBrowserClient();
     if (!client) return;
     const draft = cancellationDraft;
-    const { error } = await client.rpc("request_customer_subscription_cancellation", {
-      p_organization_id: context.organization.id,
-      p_subscription_id: draft.subscriptionId,
-      p_last_session_id: draft.lastSessionId || null,
-      p_reason: draft.reason,
-      p_observations: draft.reason === "OTHER" ? draft.observations : null,
-    });
-    setMessage(error ? error.message : "Solicitação enviada. O cancelamento será concluído após a confirmação do estabelecimento.");
-    if (!error) window.location.reload();
-    else setCancellationDraft(draft);
+    setCancellationActionBusy(true);
+    setCancellationFeedback("");
+    try {
+      const { data, error } = await client.rpc("request_customer_subscription_cancellation", {
+        p_organization_id: context.organization.id,
+        p_subscription_id: draft.subscriptionId,
+        p_last_session_id: draft.lastSessionId && draft.lastSessionId !== "__none__" ? draft.lastSessionId : null,
+        p_reason: draft.reason,
+        p_observations: draft.reason === "OTHER" ? draft.observations : null,
+      });
+      if (error) {
+        setCancellationFeedback(error.message);
+        return;
+      }
+      if (data) {
+        const request = data as unknown as CancellationRequest;
+        setCancellationRequests((current) => [request, ...current.filter((item) => item.subscription_id !== draft.subscriptionId)]);
+      }
+      setCancellationDraft(null);
+      setCancellationFeedback("Solicitação enviada com sucesso. Em breve o estabelecimento entrará em contato.");
+    } catch (error) {
+      setCancellationFeedback(error instanceof Error ? error.message : "Não foi possível enviar a solicitação.");
+    } finally {
+      setCancellationActionBusy(false);
+    }
+  }
+  async function withdrawSubscriptionCancellation(subscriptionId: string) {
+    if (!context || cancellationActionBusy) return;
+    const client = getSupabaseBrowserClient();
+    if (!client) return;
+    setCancellationActionBusy(true);
+    setCancellationFeedback("");
+    try {
+      const { error } = await client.rpc("withdraw_customer_subscription_cancellation", {
+        p_organization_id: context.organization.id,
+        p_subscription_id: subscriptionId,
+      });
+      if (error) {
+        setCancellationFeedback(error.message);
+        return;
+      }
+      setCancellationRequests((current) => current.filter((item) => item.subscription_id !== subscriptionId));
+      setCancellationConfirmationFor(null);
+      setCancellationFeedback("Solicitação cancelada. Seu plano está ativo.");
+    } catch (error) {
+      setCancellationFeedback(error instanceof Error ? error.message : "Não foi possível cancelar a solicitação.");
+    } finally {
+      setCancellationActionBusy(false);
+    }
   }
   async function requestProjectCancellation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -980,7 +1024,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     return <section className={styles.subscriptionStack}>
       <header><Link href={route("/cliente/assinaturas")} className={styles.subscriptionBack}>← Voltar</Link><span className={styles.planKind}>Plano de projeto</span><h1>{engagement.project?.name ?? "Projeto"} · {engagement.package?.name ?? "Pacote"}</h1><p>{engagement.project?.description ?? engagement.package?.description ?? "Detalhes do plano contratado."}</p></header>
       <article className={styles.subscriptionCard}>
-        {request?.status === "PENDING" && <span className={styles.planStatus}>Cancelamento pendente · aguarde confirmação</span>}
+        {request?.status === "PENDING" && <span className={styles.planStatus}>Solicitado Cancelamento · aguarde confirmação</span>}
         {(engagement.status === "CANCELED" || engagement.status === "CANCELED_BY_ORGANIZATION") && <span className={styles.planStatus}>Aguardando regular pendências</span>}
         <p>{engagement.package?.description ?? "Pacote selecionado para este projeto."}</p><strong>{money(engagement.contracted_cents)}</strong>
         <small>{engagement.status === "PROPOSAL" ? "Solicitação enviada · aguardando retorno" : engagement.status === "CANCELED_BY_ORGANIZATION" ? "Contrato cancelado pelo estabelecimento" : engagement.status === "CANCELED" ? "Contrato cancelado" : engagement.status === "COMPLETED" ? "Plano concluído" : "Plano ativo"} · {engagement.package?.sessions_count ?? sessions.length} sessão(ões)</small>
@@ -1022,6 +1066,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     const installmentRows = bundleInstallments.filter((item) => item.subscription_id === row.id).sort((a, b) => a.installment_number - b.installment_number);
     const cycleRows = cycles.filter((item) => item.subscription_id === row.id).sort((a, b) => a.cycle_number - b.cycle_number);
     const fixedSlots = bundleFixedSlots.filter((item) => item.subscription_id === row.id).sort((a, b) => a.slot_number - b.slot_number);
+    const cancellationRequest = cancellationRequestBySubscription.get(row.id);
     const acceptedActivePlan = row.status === "ACTIVE" && Boolean(row.contract_accepted_at);
     const managerCanceledBundle = row.status === "CANCELED" && Boolean(contract?.manager_cancellation_confirmed_at);
     const bundleOverdue = installmentRows.some((item) => item.status === "OVERDUE" || (item.status === "OPEN" && item.due_on < today));
@@ -1107,7 +1152,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
         <h1 className={styles.activePlanTitle}>{row.plan?.name ?? "Plano ativo"}</h1>
       </header>
       <article className={`${styles.subscriptionCard} ${styles.activePlanCard}`}>
-        {subscriptionHasPendingCancellation(row.id) && <span className={styles.planStatus}>Cancelamento pendente</span>}
+        {subscriptionHasPendingCancellation(row.id) && <span className={styles.planStatus}>Solicitado Cancelamento</span>}
         {row.status === "CANCELED" && <span className={styles.planStatus}>Aguardando regular pendências</span>}
         <p className={styles.activePlanDescription}>{row.plan?.description ?? "Sem descrição cadastrada."}</p>
         {isBundle && contract?.scheduling_mode === "FIXED" && <section className={styles.activePlanWeeklyAgenda}>
@@ -1136,6 +1181,12 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
             </table>
             {!financeRows.length && <p className={styles.subscriptionHint}>Nenhuma parcela cadastrada.</p>}
           </div>}
+          {subscriptionDetailsLoaded && activePlanTab === "financeiro" && row.status === "ACTIVE" && <div className={styles.activePlanCancellation}>
+            {cancellationRequest?.status === "PENDING"
+              ? <><span className={styles.planStatus} role="status">Solicitado Cancelamento</span><button className={styles.subscriptionSecondary} type="button" disabled={cancellationActionBusy} onClick={() => { setCancellationFeedback(""); setCancellationConfirmationFor(row.id); }}>Cancelar solicitação</button></>
+              : <button className={styles.subscriptionAction} type="button" disabled={cancellationActionBusy} onClick={() => { setCancellationFeedback(""); setCancellationDraft({ subscriptionId: row.id, reason: "", observations: "", lastSessionId: "" }); }}>Solicitar Cancelamento</button>}
+          </div>}
+          {subscriptionDetailsLoaded && activePlanTab === "financeiro" && cancellationFeedback && <p className={styles.subscriptionHint} role="status" aria-live="polite">{cancellationFeedback}</p>}
           {subscriptionDetailsLoaded && activePlanTab === "agenda" && <div className={styles.activePlanTableWrap}>
             <table className={styles.activePlanTable}>
               <thead><tr><th>Sessão</th><th>Ações</th><th>Data/hora</th><th>Profissional</th><th>Status</th></tr></thead>
@@ -1181,6 +1232,35 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
           </div>}
         </section>
       </article>
+      {cancellationDraft?.subscriptionId === row.id && (() => {
+        const finalSessions = isBundle
+          ? bundleRows.filter((session) => session.status === "AVAILABLE" || session.status === "SCHEDULED")
+            .map((session) => ({ id: session.id, label: `Sessão ${session.session_number}` }))
+          : cycleRows.flatMap((cycle) => cycle.sessions
+            .filter((session) => session.status === "AVAILABLE" || session.status === "SCHEDULED")
+            .map((session) => ({ id: session.id, label: `Ciclo ${cycle.cycle_number} · Sessão ${session.session_number}` })));
+        return <div className={styles.modalLayer} role="presentation">
+          <button className={styles.backdrop} type="button" aria-label="Fechar solicitação de cancelamento" onClick={() => setCancellationDraft(null)} />
+          <form className={`${styles.modal} ${styles.modalWide}`} role="dialog" aria-modal="true" aria-labelledby="subscription-cancellation-title" onSubmit={(event) => void requestSubscriptionCancellation(event)}>
+            <h2 id="subscription-cancellation-title">Solicitar Cancelamento</h2>
+            <p>O estabelecimento receberá sua solicitação e entrará em contato para confirmar o encerramento.</p>
+            {cancellationFeedback && <p role="alert">{cancellationFeedback}</p>}
+            <label>Motivo do cancelamento<select required value={cancellationDraft.reason} onChange={(event) => setCancellationDraft((draft) => draft ? { ...draft, reason: event.target.value } : draft)}><option value="">Selecione</option><option value="FINANCIAL_DIFFICULTY">Dificuldade Financeira</option><option value="LACK_OF_TIME">Falta de tempo</option><option value="ADDRESS_CHANGE">Mudança de endereço</option><option value="OTHER">Outros</option></select></label>
+            {cancellationDraft.reason === "OTHER" && <label>Observações<textarea required maxLength={2000} value={cancellationDraft.observations} onChange={(event) => setCancellationDraft((draft) => draft ? { ...draft, observations: event.target.value } : draft)} /></label>}
+            <label>Última sessão<select required value={cancellationDraft.lastSessionId} onChange={(event) => setCancellationDraft((draft) => draft ? { ...draft, lastSessionId: event.target.value } : draft)}><option value="">Selecione</option><option value="__none__">Não farei outra sessão</option>{finalSessions.map((session) => <option key={session.id} value={session.id}>{session.label}</option>)}</select></label>
+            <footer><button type="button" className={styles.subscriptionSecondary} disabled={cancellationActionBusy} onClick={() => setCancellationDraft(null)}>Voltar</button><button type="submit" className={styles.subscriptionAction} disabled={cancellationActionBusy || !cancellationDraft.reason}>{cancellationActionBusy ? "Enviando…" : "Solicitar Cancelamento"}</button></footer>
+          </form>
+        </div>;
+      })()}
+      {cancellationConfirmationFor === row.id && <div className={styles.modalLayer} role="presentation">
+        <button className={styles.backdrop} type="button" aria-label="Fechar confirmação" disabled={cancellationActionBusy} onClick={() => setCancellationConfirmationFor(null)} />
+        <section className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="withdraw-cancellation-title">
+          <h2 id="withdraw-cancellation-title">Cancelar solicitação?</h2>
+          <p>Deseja mesmo cancelar a solicitação? O status do plano voltará a Ativo.</p>
+          {cancellationFeedback && <p role="alert">{cancellationFeedback}</p>}
+          <footer><button className={styles.subscriptionSecondary} type="button" disabled={cancellationActionBusy} onClick={() => setCancellationConfirmationFor(null)}>Não</button><button className={styles.subscriptionAction} type="button" disabled={cancellationActionBusy} onClick={() => void withdrawSubscriptionCancellation(row.id)}>{cancellationActionBusy ? "Cancelando…" : "Sim"}</button></footer>
+        </section>
+      </div>}
       {sessionCancellationDraft && <div className={styles.modalLayer} role="presentation">
         <button className={styles.backdrop} type="button" aria-label="Fechar cancelamento" onClick={() => setSessionCancellationDraft(null)} />
         <form className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="session-cancellation-title" onSubmit={(event) => void submitSessionCancellation(event)}>
@@ -1262,7 +1342,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
         const overdue = installments.some((item) => item.status === "OVERDUE" || (item.status === "OPEN" && item.due_on < today));
         const weekdays = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
         return <article className={styles.subscriptionCard} key={row.id}>
-          {subscriptionHasPendingCancellation(row.id) && <span className={styles.planStatus}>Cancelamento pendente</span>}
+          {subscriptionHasPendingCancellation(row.id) && <span className={styles.planStatus}>Solicitado Cancelamento</span>}
           <h2>{row.plan?.name ?? "Plano"}</h2><p>{row.plan?.description ?? "Plano de sessões."}</p>
           <strong>{money(Number(contract?.total_price_cents ?? row.plan_version?.price_cents ?? 0))}</strong>
           <small className={styles.subscriptionMeta}>{subscriptionStatusLabel[row.status] ?? row.status} · {contract?.total_sessions ?? row.plan_version.bundle_total_sessions} sessões · {contract?.scheduling_mode === "FIXED"
@@ -1308,7 +1388,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
         </article>;
       })() : view === "my-plan" ? (
         <article className={styles.subscriptionCard} key={row.id}>
-          {subscriptionHasPendingCancellation(row.id) && <span className={styles.planStatus}>Cancelamento pendente</span>}
+          {subscriptionHasPendingCancellation(row.id) && <span className={styles.planStatus}>Solicitado Cancelamento</span>}
           {row.status === "CANCELED" && <span className={styles.planStatus}>Aguardando regular pendências</span>}
           <h2>{row.plan?.name ?? "Plano"}</h2>
           <p>{row.plan?.description ?? "Sem descrição"}</p>
@@ -1387,7 +1467,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
           <div className={styles.planActions}>
             {contractBody && <button className={styles.subscriptionSecondary} type="button" onClick={() => window.alert(row.contract_body_snapshot ?? contractBody)}>Acessar contrato</button>}
             {row.plan_version?.model !== "SESSION_BUNDLE_V1" && (row.status === "ACTIVE" || row.status === "PENDING_PAYMENT") && !subscriptionHasPendingCancellation(row.id) && <button className={styles.subscriptionSecondary} type="button" onClick={() => setCancellationDraft({ subscriptionId: row.id, reason: "", observations: "", lastSessionId: "" })}>Solicitar cancelamento</button>}
-            {row.plan_version?.model !== "SESSION_BUNDLE_V1" && subscriptionHasPendingCancellation(row.id) && <span className={styles.planStatus} role="status">Cancelamento pendente · aguarde confirmação</span>}
+            {row.plan_version?.model !== "SESSION_BUNDLE_V1" && subscriptionHasPendingCancellation(row.id) && <span className={styles.planStatus} role="status">Solicitado Cancelamento · aguarde confirmação</span>}
           </div>
         </article>
       ) : (

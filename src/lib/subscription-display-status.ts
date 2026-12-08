@@ -77,7 +77,7 @@ export const activeSubscriptionStatuses = new Set<SubscriptionDisplayStatus>([
 
 export const subscriptionDisplayStatusLabels: Record<SubscriptionDisplayStatus, string> = {
   pending: "Pendente",
-  cancellationPending: "Cancelamento pendente",
+  cancellationPending: "Solicitado Cancelamento",
   due: "À Vencer",
   finished: "Finalizado",
   overdue: "Em Atraso",
