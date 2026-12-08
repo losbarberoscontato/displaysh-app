@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CalendarClock, CalendarDays, CalendarPlus, CircleDollarSign, ExternalLink, FileText, ReceiptText, XCircle } from "lucide-react";
@@ -11,8 +11,8 @@ import type { AvailableSlot, BookingSelection } from "./types";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import { subscriptionDisplayStatus, subscriptionDisplayStatusLabels } from "@/lib/subscription-display-status";
 import styles from "./connected-client.module.css";
-import { InternalLinkModal } from "./internal-link-modal";
 import { ContractPdfViewer } from "@/components/contracts/contract-pdf-viewer";
+import { ContractSelfieEditor } from "@/components/contracts/contract-selfie-editor";
 import { safeExternalLink } from "@/lib/external-links";
 import { customerContractFields, type ContractAcceptanceMode } from "@/lib/contract-model";
 
@@ -226,7 +226,6 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   const [cancellationActionBusy, setCancellationActionBusy] = useState(false);
   const [cancellationFeedback, setCancellationFeedback] = useState("");
   const [plans, setPlans] = useState<AvailablePlan[]>([]);
-  const [internalLinkUrl, setInternalLinkUrl] = useState<string | null>(null);
   const [projectOffers, setProjectOffers] = useState<ProjectOffer[]>([]);
   const [projectInstallments, setProjectInstallments] = useState<ProjectInstallment[]>([]);
   const [projectSessions, setProjectSessions] = useState<ProjectSession[]>([]);
@@ -237,11 +236,22 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   const [contractBody, setContractBody] = useState<string | null>(null);
   const [contractDocuments, setContractDocuments] = useState<ContractDocument[]>([]);
   const [contractInput, setContractInput] = useState<Record<string, string>>({});
-  const [contractFile, setContractFile] = useState<File | null>(null);
+  const [contractEvidenceDrafts, setContractEvidenceDrafts] = useState<Record<string, { file: File | null; sourceFile: File | null }>>({});
+  const selfieCameraInputRef = useRef<HTMLInputElement | null>(null);
   const [contractUpdating, setContractUpdating] = useState(false);
   const [offerContractOpenFor, setOfferContractOpenFor] = useState<string | null>(null);
   const [message, setMessage] = useState("Carregando assinaturas…");
   const [acceptingSubscriptionOffer, setAcceptingSubscriptionOffer] = useState(false);
+  const activeContractEvidenceDraft = itemId ? contractEvidenceDrafts[itemId] : null;
+  const contractFile = activeContractEvidenceDraft?.file ?? null;
+  const contractSelfieSource = activeContractEvidenceDraft?.sourceFile ?? null;
+  function updateContractEvidenceDraft(update: Partial<{ file: File | null; sourceFile: File | null }>) {
+    if (!itemId) return;
+    setContractEvidenceDrafts((current) => ({
+      ...current,
+      [itemId]: { file: current[itemId]?.file ?? null, sourceFile: current[itemId]?.sourceFile ?? null, ...update },
+    }));
+  }
   const customerDetailsKey = context && customer && user ? `${context.organization.id}:${customer.id}:${user.id}` : "";
   const subscriptionDetailsLoaded = Boolean(customerDetailsKey) && subscriptionDetailsLoadedFor === customerDetailsKey;
   const projectDetailsLoaded = Boolean(customerDetailsKey) && projectDetailsLoadedFor === customerDetailsKey;
@@ -522,18 +532,19 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     setAcceptingSubscriptionOffer(true);
     try {
       const document = contractDocuments.find((item) => item.subscription_id === id);
+      const evidenceFile = contractEvidenceDrafts[id]?.file ?? null;
       if (document?.missing_variables.length) {
         setMessage("Preencha os dados pendentes e atualize o contrato antes do aceite.");
         return;
       }
       if (document && document.acceptance_mode !== "CLICK") {
-        if (!contractFile) { setMessage(document.acceptance_mode === "SELFIE" ? "Tire uma foto do rosto antes de assinar." : "Envie uma foto do documento antes de assinar."); return; }
-        if (!["image/jpeg", "image/png", "image/webp"].includes(contractFile.type) || contractFile.size > 10 * 1024 * 1024) {
+        if (!evidenceFile) { setMessage(document.acceptance_mode === "SELFIE" ? "Tire uma foto do rosto antes de assinar." : "Envie uma foto do documento antes de assinar."); return; }
+        if (!["image/jpeg", "image/png", "image/webp"].includes(evidenceFile.type) || evidenceFile.size > 10 * 1024 * 1024) {
           setMessage("Use imagem JPG, PNG ou WebP de até 10 MB."); return;
         }
-        const ext = contractFile.type === "image/png" ? "png" : contractFile.type === "image/webp" ? "webp" : "jpg";
+        const ext = evidenceFile.type === "image/png" ? "png" : evidenceFile.type === "image/webp" ? "webp" : "jpg";
         const path = `${context.organization.id}/${id}/${user?.id}/${crypto.randomUUID()}.${ext}`;
-        const upload = await client.storage.from("contract-evidence").upload(path, contractFile, { upsert: false, contentType: contractFile.type });
+        const upload = await client.storage.from("contract-evidence").upload(path, evidenceFile, { upsert: false, contentType: evidenceFile.type });
         if (upload.error) { setMessage(upload.error.message); return; }
         const registered = await client.rpc("register_subscription_contract_evidence", {
           p_organization_id: context.organization.id, p_subscription_id: id, p_storage_path: path,
@@ -906,12 +917,11 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     <article className={styles.subscriptionCard}>
       <h2>Detalhes do plano</h2><strong>{selectedPlan.version ? money(selectedPlan.version.price_cents) : "Valor sob consulta"}</strong>
       {selectedPlan.version && <p>{selectedPlan.version.billing_period === "BIWEEKLY" ? "Quinzenal" : "Mensal"} · {selectedPlan.version.duration_months} mês(es) · {selectedPlan.version.sessions_per_cycle} sessão(ões) por ciclo · pagamento: {paymentMethodLabel[selectedPlan.version.payment_method] ?? selectedPlan.version.payment_method}</p>}
-      {selectedPlanExternalLink && <button type="button" className={styles.externalLinkAction} onClick={() => setInternalLinkUrl(selectedPlanExternalLink)}><ExternalLink size={16} aria-hidden="true" /> Ver informações do plano</button>}
+      {selectedPlanExternalLink && <a className={styles.externalLinkAction} href={selectedPlanExternalLink} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true" /> Ver informações do plano</a>}
       {selectedPlan.service_ids.length > 0 && <div><h3>Serviços incluídos</h3><ul>{selectedPlan.service_ids.map((id) => <li key={id}>{context?.services.find((service) => service.id === id)?.name ?? "Serviço incluído"}</li>)}</ul></div>}
       {contractBody && <details><summary>Contrato padrão</summary><p>{contractBody}</p></details>}
     </article>
 
-    {internalLinkUrl && <InternalLinkModal url={internalLinkUrl} title={selectedPlan.name} onClose={() => setInternalLinkUrl(null)} />}
   </section>;
 
   if (view === "project" && selectedProject) return <section className={styles.subscriptionStack}>
@@ -925,7 +935,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
       <h1 className={styles.subscriptionOfferTitle}>{selectedSubscriptionOffer.plan?.name ?? "Plano"}</h1>
     </header>
     <article className={styles.subscriptionCard}>
-      {selectedSubscriptionOfferExternalLink && <button type="button" className={styles.externalLinkAction} onClick={() => setInternalLinkUrl(selectedSubscriptionOfferExternalLink)}><ExternalLink size={16} aria-hidden="true" /> Ver informações do plano</button>}
+      {selectedSubscriptionOfferExternalLink && <a className={styles.externalLinkAction} href={selectedSubscriptionOfferExternalLink} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true" /> Ver informações do plano</a>}
       {selectedSubscriptionOffer.plan_version?.model === "SESSION_BUNDLE_V1" ? (() => {
         const version = selectedSubscriptionOffer.plan_version;
         const contract = selectedBundleOfferContract;
@@ -978,10 +988,41 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
         })}
         <button type="button" className={styles.subscriptionSecondary} disabled={contractUpdating || selectedOfferContractDocument.missing_variables.some((key) => !customerContractFields[key] || !contractInput[key]?.trim())} onClick={() => void updateContractFields(selectedSubscriptionOffer.id)}>{contractUpdating ? "Atualizando…" : "Atualizar contrato"}</button>
       </div> : null}
-      {selectedOfferContractDocument?.acceptance_mode !== "CLICK" && selectedOfferContractDocument && <label className={styles.contractEvidence}>
-        <strong>{selectedOfferContractDocument.acceptance_mode === "SELFIE" ? "Foto do rosto" : "Documento com foto (CNH, RG ou passaporte)"}</strong>
-        <span>{selectedOfferContractDocument.acceptance_mode === "SELFIE" ? "Tire uma selfie para habilitar o aceite." : "Envie uma foto legível do documento para habilitar o aceite."}</span>
-        <input type="file" accept="image/jpeg,image/png,image/webp" capture={selectedOfferContractDocument.acceptance_mode === "SELFIE" ? "user" : "environment"} onChange={(event) => setContractFile(event.target.files?.[0] ?? null)} />
+      {selectedOfferContractDocument?.acceptance_mode === "SELFIE" && <div className={`${styles.contractEvidence} ${styles.contractSelfieEvidence}`}>
+        <strong>Foto do rosto</strong>
+        <span>Faça uma selfie para habilitar o aceite. A imagem será enviada ao assinar o contrato.</span>
+        <input ref={selfieCameraInputRef} hidden type="file" accept="image/*" capture="user" onChange={(event) => {
+          const photo = event.currentTarget.files?.[0];
+          if (!photo) return;
+          updateContractEvidenceDraft({ file: null, sourceFile: photo });
+        }} />
+        {contractSelfieSource ? <ContractSelfieEditor
+          key={`${contractSelfieSource.name}:${contractSelfieSource.size}:${contractSelfieSource.lastModified}`}
+          sourceFile={contractSelfieSource}
+          onRetake={() => {
+            const input = selfieCameraInputRef.current;
+            if (!input) return;
+            input.value = "";
+            input.click();
+          }}
+          onSave={(photo) => {
+            updateContractEvidenceDraft({ file: photo, sourceFile: null });
+            setMessage("");
+          }}
+        /> : <div className={styles.contractEvidenceActions}>
+          {contractFile && <span role="status">Selfie salva e pronta para envio.</span>}
+          <button type="button" className={styles.subscriptionSecondary} onClick={() => {
+            const input = selfieCameraInputRef.current;
+            if (!input) return;
+            input.value = "";
+            input.click();
+          }}>{contractFile ? "Refazer selfie" : "Selfie"}</button>
+        </div>}
+      </div>}
+      {selectedOfferContractDocument?.acceptance_mode === "PHOTO_ID" && <label className={styles.contractEvidence}>
+        <strong>Documento com foto (CNH, RG ou passaporte)</strong>
+        <span>Envie uma foto legível do documento para habilitar o aceite.</span>
+        <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => updateContractEvidenceDraft({ file: event.target.files?.[0] ?? null })} />
       </label>}
       {message && <p role="alert">{message}</p>}
       <div className={styles.planActions}>
@@ -1003,7 +1044,6 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
         </section>
       </div>}
     </article>
-    {internalLinkUrl && <InternalLinkModal url={internalLinkUrl} title={selectedSubscriptionOffer.plan?.name ?? "Plano"} onClose={() => setInternalLinkUrl(null)} />}
   </section>;
 
   if (view === "project-offer" && selectedProjectOffer) return <section className={styles.subscriptionStack}>

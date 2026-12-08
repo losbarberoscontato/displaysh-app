@@ -1,6 +1,6 @@
 "use client";
 
-import { X } from "lucide-react";
+import { ExternalLink, X } from "lucide-react";
 import styles from "./connected-client.module.css";
 
 export function InternalLinkModal({
@@ -23,13 +23,13 @@ export function InternalLinkModal({
             <X size={20} aria-hidden="true" />
           </button>
         </header>
-        <iframe
-          className={styles.internalLinkFrame}
-          src={url}
-          title={title}
-          referrerPolicy="no-referrer"
-          sandbox="allow-forms allow-scripts"
-        />
+        <div className={styles.internalLinkContent}>
+          <p>Abra as informações em uma nova aba do navegador.</p>
+          <a className={styles.internalLinkOpen} href={url} target="_blank" rel="noopener noreferrer">
+            <ExternalLink size={18} aria-hidden="true" />
+            Abrir informações
+          </a>
+        </div>
       </section>
     </div>
   );

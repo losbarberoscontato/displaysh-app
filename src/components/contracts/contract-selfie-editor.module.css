@@ -1,0 +1,11 @@
+.editor { display: grid; justify-items: start; gap: .7rem; width: min(100%, 22rem); min-width: 0; }
+.editor p { margin: 0; color: var(--muted, #625e68); font-size: .92rem; line-height: 1.45; }
+.cropCanvas { display: block; width: min(100%, 20rem); height: auto; aspect-ratio: 1; border: 1px solid var(--border, #ded8cc); border-radius: 12px; background: #fff; cursor: grab; touch-action: none; }
+.cropCanvas:active { cursor: grabbing; }
+.zoomControl { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; width: min(100%, 20rem); color: var(--ink, #173c31); font-weight: 700; }
+.zoomControl input { width: 100%; accent-color: var(--brand-primary, #2d153e); }
+.editorActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.editorActions button { min-height: 42px; padding: 0 16px; border: 1px solid var(--border, #ded8cc); border-radius: 10px; font: inherit; font-weight: 750; cursor: pointer; }
+.primary { background: var(--brand-primary, #2d153e); border-color: var(--brand-primary, #2d153e) !important; color: var(--brand-on-primary, #fff); }
+.secondary { background: var(--surface, #fffefa); color: var(--ink, #173c31); }
+.editorActions button:disabled { opacity: .55; cursor: wait; }

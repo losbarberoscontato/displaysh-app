@@ -393,9 +393,12 @@
 .profileTabs .profileTabSelected { border-color: var(--border, #ded8cc); background: var(--surface-muted, #f3f0f6); color: var(--brand-primary, var(--forest-900, #2d153e)); }
 .profileAddressPanel { display: grid; gap: 12px; }
 .contractRequirements, .contractEvidence { display: grid; gap: .65rem; margin: 1rem 0; padding: 1rem; border: 1px solid #ded8cc; border-radius: 12px; background: #fff; }
+.contractEvidence { box-sizing: border-box; width: min(100%, 32rem); max-width: 100%; min-width: 0; justify-self: start; }
 .contractRequirements label { display: grid; gap: .35rem; }
-.contractRequirements input, .contractEvidence input { font: inherit; padding: .65rem; border: 1px solid #ccc5d1; border-radius: 8px; max-width: 100%; }
-.contractEvidence span { color: #625e68; }
+.contractRequirements input, .contractEvidence input { box-sizing: border-box; width: 100%; min-width: 0; font: inherit; padding: .65rem; border: 1px solid #ccc5d1; border-radius: 8px; max-width: 100%; }
+.contractEvidence span { min-width: 0; color: #625e68; overflow-wrap: anywhere; }
+.contractEvidenceActions { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; min-width: 0; }
+.contractSelfieEvidence { max-width: 100%; }
 .modal label textarea, .modal label select, .modal label input[type="date"] { width: 100%; min-height: 44px; margin-top: 5px; padding: 10px 12px; border: 1px solid var(--border, #ded8cc); border-radius: 10px; background: var(--surface, #fff); color: var(--ink, #173c31); font: inherit; }
 .modal label textarea { min-height: 88px; resize: vertical; }
 .subscriptionHint { color: var(--muted, #68736d); font-size: 11px; }
@@ -946,9 +949,11 @@
 .internalLinkHeader { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px 8px 20px; border-bottom: 1px solid var(--border, #d9d2c7); background: var(--surface, #fffefa); }
 .internalLinkHeader h2 { min-width: 0; overflow: hidden; color: var(--ink, #14271f); font-size: 15px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
 .internalLinkClose { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border: 1px solid var(--border, #d9d2c7); border-radius: 10px; background: var(--surface, #fffefa); color: var(--ink, #14271f); cursor: pointer; }
-.internalLinkFrame { width: 100%; height: 100%; min-height: 0; border: 0; background: #fff; }
+.internalLinkContent { display: grid; align-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; }
+.internalLinkContent p { max-width: 34rem; margin: 0; color: var(--muted, #625e68); }
+.internalLinkOpen { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 8px; padding: 0 18px; border: 1px solid var(--brand-primary, var(--forest-900, #2d153e)); border-radius: 10px; background: var(--brand-primary, var(--forest-900, #2d153e)); color: var(--brand-on-primary, #fff); font: inherit; font-weight: 750; text-decoration: none; }
 .bookingLinkTrigger { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; padding: 9px 13px; border: 1px solid var(--border, #d9d2c7); border-radius: 10px; background: var(--surface, #fffefa); color: var(--forest-900, #235b4a); font: inherit; font-weight: 700; cursor: pointer; }
-.externalLinkAction { display: inline-flex; align-items: center; gap: 8px; width: fit-content; margin-top: 8px; padding: 9px 13px; border: 1px solid var(--border, #d9d2c7); border-radius: 10px; background: var(--surface, #fffefa); color: var(--forest-900, #235b4a); font: inherit; font-weight: 700; cursor: pointer; }
+.externalLinkAction { display: inline-flex; align-items: center; gap: 8px; width: fit-content; margin-top: 8px; padding: 9px 13px; border: 1px solid var(--border, #d9d2c7); border-radius: 10px; background: var(--surface, #fffefa); color: var(--forest-900, #235b4a); font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
 .bookingDialogFooterSelected > div { grid-template-columns: minmax(132px, auto); }
 
 @media (max-width: 760px) {
