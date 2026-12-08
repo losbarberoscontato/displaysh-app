@@ -10,6 +10,7 @@ import {
   bookingErrorKind,
   confirmBookingHold,
   getCustomerPrivacy,
+  getAvailableBookingDates,
   getAvailableSlotsForDate,
   getAvailableSlots,
   releaseBookingHold,
@@ -152,6 +153,9 @@ function BookingContent() {
   const queuePresetRef = useRef<{ barberId: string; startsAt: string } | null>(null);
   const [slots, setSlots] = useState<AvailableSlot[]>([]);
   const [dateAvailableSlots, setDateAvailableSlots] = useState<AvailableDateOption[]>([]);
+  const [availableDates, setAvailableDates] = useState<string[]>([]);
+  const [availableDatesLoading, setAvailableDatesLoading] = useState(false);
+  const [availableDatesError, setAvailableDatesError] = useState("");
   const [dateSlotsLoading, setDateSlotsLoading] = useState(false);
   const [dateSlotsError, setDateSlotsError] = useState("");
   const [availabilityRetry, setAvailabilityRetry] = useState(0);
@@ -251,6 +255,13 @@ function BookingContent() {
     ? safeExternalLink(choice.externalLink)
     : null;
   const currentSelections = useCallback(() => subscriptionSelections.length ? subscriptionSelections : choice ? bookingSelection(choice) : [], [choice, subscriptionSelections]);
+  const dateCandidates = useMemo(() => {
+    if (!context || !isFreeSubscriptionBooking) return dates;
+    const today = localToday(context.organization.timezone);
+    return dates.filter((date) => date.slice(0, 7) === today.slice(0, 7)
+      && date >= today
+      && date >= (subscriptionBookingContext?.available_from ?? today));
+  }, [context, dates, isFreeSubscriptionBooking, subscriptionBookingContext?.available_from]);
   const resetBookingHold = useCallback((options?: { clearSlot?: boolean; refreshAvailability?: boolean }) => {
     setBookingHold(null);
     setAccepted(false);
@@ -552,6 +563,42 @@ function BookingContent() {
   }, [availabilityRetry, barberMode, choice, context, currentSelections, localDate, slug, supabase]);
 
   useEffect(() => {
+    if (!supabase || !context || !slug || !choice || !barberMode || (barberMode === "SPECIFIC" && !barberId)
+      || !context.organization.accepting_bookings || (subscriptionBundleSessionId && !customer) || !dateCandidates.length) {
+      setAvailableDates([]);
+      setAvailableDatesLoading(false);
+      setAvailableDatesError("");
+      return;
+    }
+
+    let active = true;
+    setAvailableDatesLoading(true);
+    setAvailableDatesError("");
+    void getAvailableBookingDates(supabase, {
+      organizationSlug: slug,
+      barberId: barberMode === "SPECIFIC" ? barberId : null,
+      localDates: dateCandidates,
+      selections: currentSelections(),
+      organizationId: subscriptionBundleSessionId ? context.organization.id : null,
+      customerId: subscriptionBundleSessionId ? customer?.id : null,
+      subscriptionBundleSessionId,
+      walkinQueueHoldId: barberMode === "SPECIFIC" ? walkinQueueHoldId : null,
+    }).then((result) => {
+      if (!active) return;
+      setAvailableDates(result);
+      setLocalDate((current) => result.includes(current) ? current : result[0] ?? "");
+    }).catch((cause: unknown) => {
+      if (!active) return;
+      setAvailableDates([]);
+      setAvailableDatesError(toClientError(cause, "Não foi possível consultar os dias disponíveis."));
+    }).finally(() => {
+      if (active) setAvailableDatesLoading(false);
+    });
+
+    return () => { active = false; };
+  }, [availabilityRetry, barberId, barberMode, choice, context, currentSelections, customer, dateCandidates, slug, subscriptionBundleSessionId, supabase, walkinQueueHoldId]);
+
+  useEffect(() => {
     if (!context?.organization.accepting_bookings) return;
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -602,12 +649,9 @@ function BookingContent() {
   </div>;
   const organization = context.organization;
   const tenantSlug = slug;
-  const bookingToday = localToday(organization.timezone);
-  const visibleDates = isFreeSubscriptionBooking
-    ? dates.filter((date) => date.slice(0, 7) === bookingToday.slice(0, 7)
-      && date >= bookingToday
-      && date >= (subscriptionBookingContext?.available_from ?? bookingToday))
-    : dates;
+  const visibleDates = availableDatesLoading || availableDatesError
+    ? []
+    : dateCandidates.filter((date) => availableDates.includes(date));
   const canContinue = step === 1
     ? Boolean(choice && (choice.kind !== "SERVICE" || (choice.offers?.length ?? 0) < 2 || selectedOffer))
     : step === 2
@@ -639,8 +683,10 @@ function BookingContent() {
     if (barberMode === "ANY") setBarberId("");
   }
 
-  async function protectBookingForReview() {
-    if (!supabase || !choice || !barber || !startsAt || !user || !customer) return;
+  async function protectBookingForReview(selection?: { barberId: string; startsAt: string }) {
+    const selectedBarber = compatibleBarbers.find((item) => item.id === (selection?.barberId ?? barberId)) ?? null;
+    const selectedStartsAt = selection?.startsAt ?? startsAt;
+    if (!supabase || !choice || !selectedBarber || !selectedStartsAt || !user || !customer) return;
     if (customer.auth_user_id !== user.id) {
       setError("Sua conta de cliente não corresponde a este estabelecimento.");
       return;
@@ -655,8 +701,8 @@ function BookingContent() {
           p_organization_id: organization.id,
           p_customer_id: customer.id,
           p_session_id: subscriptionBundleSessionId,
-          p_barber_id: barber.id,
-          p_starts_at: startsAt,
+          p_barber_id: selectedBarber.id,
+          p_starts_at: selectedStartsAt,
           p_attendee_dependent_id: attendeeDependentId || null,
         });
         if (bookingError) throw bookingError;
@@ -670,8 +716,8 @@ function BookingContent() {
           p_organization_id: organization.id,
           p_customer_id: customer.id,
           p_subscription_session_id: subscriptionSessionId,
-          p_barber_id: barber.id,
-          p_starts_at: startsAt,
+          p_barber_id: selectedBarber.id,
+          p_starts_at: selectedStartsAt,
           p_attendee_dependent_id: attendeeDependentId || null,
         });
         if (bookingError) throw bookingError;
@@ -683,8 +729,8 @@ function BookingContent() {
       const hold = await acquireBookingHold(supabase, {
         organizationId: organization.id,
         customerId: customer.id,
-        barberId: barber.id,
-        startsAt,
+        barberId: selectedBarber.id,
+        startsAt: selectedStartsAt,
         selections: currentSelections(),
         idempotencyKey: requestKey,
         walkinQueueHoldId,
@@ -738,10 +784,42 @@ function BookingContent() {
   }
 
   async function confirmBooking() {
-    if (!supabase || !bookingHold || !user || !customer || !accepted) return;
+    if (!supabase || !user || !customer || !accepted) return;
+    if (!isSubscriptionBooking && !bookingHold) return;
     setBusy(true);
     setError("");
     try {
+      if (barber && startsAt && subscriptionBundleSessionId) {
+        const { data, error: bookingError } = await supabase.rpc("book_customer_subscription_bundle_session", {
+          p_organization_id: organization.id,
+          p_customer_id: customer.id,
+          p_session_id: subscriptionBundleSessionId,
+          p_barber_id: barber.id,
+          p_starts_at: startsAt,
+          p_attendee_dependent_id: attendeeDependentId || null,
+        });
+        if (bookingError) throw bookingError;
+        resetBookingHold();
+        window.sessionStorage.removeItem(draftKey(tenantSlug));
+        router.push(`/cliente/reservas?barbearia=${encodeURIComponent(tenantSlug)}&appointment_id=${String((data as { appointment_id?: string }).appointment_id ?? "")}`);
+        return;
+      }
+      if (barber && startsAt && subscriptionSessionId) {
+        const { data, error: bookingError } = await supabase.rpc("book_customer_subscription_session", {
+          p_organization_id: organization.id,
+          p_customer_id: customer.id,
+          p_subscription_session_id: subscriptionSessionId,
+          p_barber_id: barber.id,
+          p_starts_at: startsAt,
+          p_attendee_dependent_id: attendeeDependentId || null,
+        });
+        if (bookingError) throw bookingError;
+        resetBookingHold();
+        window.sessionStorage.removeItem(draftKey(tenantSlug));
+        router.push(`/cliente/reservas?barbearia=${encodeURIComponent(tenantSlug)}&appointment_id=${String((data as { appointment_id?: string }).appointment_id ?? "")}`);
+        return;
+      }
+      if (!bookingHold) return;
       const confirmed = await confirmBookingHold(supabase, bookingHold.appointment_id);
       if (confirmed.status === "EXPIRED") throw new Error("appointment hold expired");
       resetBookingHold();
@@ -1012,18 +1090,29 @@ function BookingContent() {
             </div>
             <div className={styles.scheduleGroup}>
               <h2>Escolha a data</h2>
-              <div className={styles.dates}>
-                {visibleDates.map((date) => {
-                  const dateParts = bookingDateParts(date);
-                  return (
-                    <button type="button" key={date} className={localDate === date ? styles.selected : undefined} aria-pressed={localDate === date} onClick={() => selectDate(date)}>
-                      <small>{dateParts.weekday}</small>
-                      <strong>{dateParts.day}</strong>
-                      <span>{dateParts.month}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {availableDatesLoading ? (
+                <p className={styles.loadingLine} role="status" aria-live="polite"><LoaderCircle className={styles.spin} /> Consultando dias disponíveis…</p>
+              ) : availableDatesError ? (
+                <div className={styles.availabilityError} role="alert">
+                  <span>{availableDatesError}</span>
+                  <button type="button" className={styles.secondaryButton} onClick={() => setAvailabilityRetry((current) => current + 1)}>Tentar novamente</button>
+                </div>
+              ) : visibleDates.length ? (
+                <div className={styles.dates}>
+                  {visibleDates.map((date) => {
+                    const dateParts = bookingDateParts(date);
+                    return (
+                      <button type="button" key={date} className={localDate === date ? styles.selected : undefined} aria-pressed={localDate === date} onClick={() => selectDate(date)}>
+                        <small>{dateParts.weekday}</small>
+                        <strong>{dateParts.day}</strong>
+                        <span>{dateParts.month}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className={styles.empty}>Nenhum dia disponível nesta agenda. Escolha outro profissional ou serviço.</p>
+              )}
             </div>
             <div className={styles.scheduleGroup}>
               <h2>Escolha o horário</h2>
@@ -1052,10 +1141,17 @@ function BookingContent() {
                               className={selected ? styles.selected : undefined}
                               aria-pressed={selected}
                               onClick={() => {
-                                if (isAvailableDateOption(slot)) setBarberId(slot.barber_id);
+                                const selectedBarberId = isAvailableDateOption(slot) ? slot.barber_id : barberId;
+                                if (!selectedBarberId) return;
+                                setBarberId(selectedBarberId);
                                 setStartsAt(slot.starts_at);
                                 holdRequestKeyRef.current = "";
                                 setError("");
+                                if (isSubscriptionBooking || !user || !customer) {
+                                  setStep(4);
+                                  return;
+                                }
+                                void protectBookingForReview({ barberId: selectedBarberId, startsAt: slot.starts_at });
                               }}
                             >
                               <strong>{formatSlotTime(slot.starts_at, organization.timezone)}</strong>
@@ -1092,7 +1188,11 @@ function BookingContent() {
                   </section>
                   <label className={styles.policy}><input type="checkbox" checked={accepted} onChange={(event) => setAccepted(event.target.checked)} /><span><ShieldCheck size={17} aria-hidden="true" /> Aceito a política desta reserva. Cancelamentos e alterações seguem o prazo informado {vocabulary.byOrganization}.</span></label>
                   <p className={`${styles.whatsappPreference} ${whatsappAccepted ? "" : styles.whatsappPreferenceOff}`}><ShieldCheck size={17} aria-hidden="true" /> {whatsappAccepted ? "Mensagens de confirmação e lembrete pelo WhatsApp estão ativas. Você pode desativá-las no Perfil." : "Mensagens automáticas pelo WhatsApp estão desativadas no seu Perfil. A reserva continua disponível."}</p>
-                  <p className={styles.holdNotice} role="timer" aria-live="polite"><Clock3 size={18} aria-hidden="true" /> Horário protegido por <strong>{countdownLabel(holdSeconds)}</strong>. Conclua antes do contador terminar.</p>
+                  {isSubscriptionBooking ? (
+                    <p className={styles.holdNotice} role="status">A sessão do plano será confirmada ao concluir o agendamento.</p>
+                  ) : (
+                    <p className={styles.holdNotice} role="timer" aria-live="polite"><Clock3 size={18} aria-hidden="true" /> Horário protegido por <strong>{countdownLabel(holdSeconds)}</strong>. Conclua antes do contador terminar.</p>
+                  )}
                 </>
               )}
             </div>
@@ -1113,7 +1213,9 @@ function BookingContent() {
             <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => void backFromCurrentStep()}>Voltar</button>
           ) : null}
           {step < 4 ? (
-            <button type="button" className={styles.primaryButton} disabled={!canContinue || busy} onClick={() => step === 3 ? void protectBookingForReview() : setStep((current) => current + 1)}>{busy && step === 3 ? <><LoaderCircle className={styles.spin} /> Protegendo…</> : step === 1 ? "Avançar" : "Continuar"}</button>
+            step !== 3 || startsAt ? (
+              <button type="button" className={styles.primaryButton} disabled={!canContinue || busy} onClick={() => step === 3 ? void protectBookingForReview() : setStep((current) => current + 1)}>{busy && step === 3 ? <><LoaderCircle className={styles.spin} /> Protegendo…</> : step === 1 ? "Avançar" : "Continuar"}</button>
+            ) : null
           ) : user ? (
             <button type="button" className={styles.primaryButton} disabled={busy || !accepted} onClick={() => void confirmBooking()}>{busy ? <><LoaderCircle className={styles.spin} /> Processando…</> : "Confirmar agendamento"}</button>
           ) : null}

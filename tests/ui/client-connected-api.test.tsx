@@ -7,6 +7,7 @@ import {
   createWalkinQueueHold,
   getWalkinQueueAvailability,
   claimMyExistingCustomer,
+  getAvailableBookingDates,
   getAvailableSlotsForDate,
   getAvailableSlots,
   getMyClientAccount,
@@ -153,6 +154,31 @@ describe("contratos Supabase do cliente conectado", () => {
       p_selections: [{ type: "SERVICE", service_id: "00000000-0000-4000-8000-000000000003", quantity: 1 }],
     });
     expect(dateOptions("America/Sao_Paulo", undefined, new Date("2026-08-10T12:00:00Z"))).toHaveLength(16);
+  });
+
+  it("consulta somente os dias com disponibilidade para o profissional, serviço e sessão do plano", async () => {
+    const dates = ["2026-08-10", "2026-08-11"];
+    const rpc = vi.fn().mockResolvedValue({ data: { dates: [dates[0]] }, error: null });
+    const supabase = { rpc } as unknown as SupabaseClient;
+    await expect(getAvailableBookingDates(supabase, {
+      organizationSlug: "tenant-a",
+      barberId: "barber-1",
+      localDates: dates,
+      selections: [{ type: "SERVICE", service_id: "service-1", quantity: 1 }],
+      organizationId: "organization-1",
+      customerId: "customer-1",
+      subscriptionBundleSessionId: "session-1",
+    })).resolves.toEqual([dates[0]]);
+    expect(rpc).toHaveBeenCalledWith("get_available_booking_dates", {
+      p_organization_slug: "tenant-a",
+      p_barber_id: "barber-1",
+      p_local_dates: dates,
+      p_selections: [{ type: "SERVICE", service_id: "service-1", quantity: 1 }],
+      p_organization_id: "organization-1",
+      p_customer_id: "customer-1",
+      p_subscription_bundle_session_id: "session-1",
+      p_walkin_queue_hold_id: null,
+    });
   });
 
   it("adquire hold idempotente antes de confirmar pagamento no atendimento", async () => {

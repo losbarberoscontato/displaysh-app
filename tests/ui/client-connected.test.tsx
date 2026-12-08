@@ -240,6 +240,10 @@ function installProviderClient({
     }, error: null };
     if (name === "get_public_booking_context") return { data: publicContext, error: null };
     if (name === "get_customer_subscription_booking_context") return { data: subscriptionBookingContext, error: null };
+    if (name === "get_available_booking_dates") return {
+      data: { dates: Array.isArray(args?.p_local_dates) ? args.p_local_dates.slice(0, 2) : [] },
+      error: null,
+    };
     if (name === "get_available_slots_for_date") return {
       data: {
         duration_minutes: 35,
@@ -846,17 +850,17 @@ describe("cliente conectado", () => {
 
     fireEvent.click(await screen.findByRole("tab", { name: "Masculino" }));
     fireEvent.click(screen.getAllByRole("button", { name: /Corte/u })[0]);
-    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Avançar" }));
 
     expect(await screen.findByRole("heading", { name: "Quem vai cuidar de você?" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Escolher Horário Primeiro/u }));
     fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
 
     expect(await screen.findByRole("heading", { name: "Quando fica melhor?" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Escolha a data" }).parentElement?.querySelectorAll("button")).toHaveLength(2);
     const availableSlot = await screen.findByRole("button", { name: /09:00.*Diego/u });
     fireEvent.click(availableSlot);
-    expect(screen.getByRole("status")).toHaveTextContent("Seu atendimento será com Diego");
-    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    expect(screen.getAllByRole("status").some((status) => status.textContent?.includes("Seu atendimento será com Diego"))).toBe(true);
 
     expect(await screen.findByRole("heading", { name: "Revise e agende" })).toBeInTheDocument();
     expect(screen.getByText("Resumo do agendamento")).toBeInTheDocument();
@@ -893,7 +897,7 @@ describe("cliente conectado", () => {
 
     fireEvent.click(await screen.findByRole("tab", { name: "Masculino" }));
     fireEvent.click(screen.getAllByRole("button", { name: /Corte/u })[0]);
-    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Avançar" }));
 
     const selectedBarber = await screen.findByRole("button", { name: /Diego/u });
     expect(selectedBarber).toHaveAttribute("aria-pressed", "true");
@@ -922,7 +926,7 @@ describe("cliente conectado", () => {
 
     fireEvent.click(await screen.findByRole("tab", { name: "Masculino" }));
     fireEvent.click(screen.getAllByRole("button", { name: /Corte/u })[0]);
-    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Avançar" }));
     fireEvent.click(await screen.findByRole("button", { name: "Continuar" }));
     expect(await screen.findByRole("heading", { name: "Quando fica melhor?" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
@@ -947,13 +951,12 @@ describe("cliente conectado", () => {
 
     fireEvent.click(await screen.findByRole("tab", { name: "Masculino" }));
     fireEvent.click(screen.getAllByRole("button", { name: /Corte/u })[0]);
-    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Avançar" }));
     expect(await screen.findByRole("heading", { name: "Quem vai cuidar de você?" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Escolher Horário Primeiro/u }));
     fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
     expect(await screen.findByRole("heading", { name: "Quando fica melhor?" })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: /09:00.*Diego/u }));
-    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Este cliente ou dependente já tem um agendamento nesse período, ou o horário acabou de ficar indisponível. Escolha outro horário.",
@@ -979,11 +982,10 @@ describe("cliente conectado", () => {
 
     fireEvent.click(await screen.findByRole("tab", { name: "Masculino" }));
     fireEvent.click(screen.getAllByRole("button", { name: /Corte/u })[0]);
-    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Avançar" }));
     fireEvent.click(await screen.findByRole("button", { name: /Escolher Horário Primeiro/u }));
     fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
     fireEvent.click(await screen.findByRole("button", { name: /09:00.*Diego/u }));
-    fireEvent.click(screen.getByRole("button", { name: "Continuar" }));
 
     expect(await screen.findByRole("heading", { name: "Revise e agende" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(

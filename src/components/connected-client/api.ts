@@ -303,6 +303,33 @@ export async function getAvailableSlots(
   return (data as Availability | null) ?? null;
 }
 
+export async function getAvailableBookingDates(
+  supabase: SupabaseClient,
+  input: {
+    organizationSlug: string;
+    barberId: string | null;
+    localDates: string[];
+    selections: BookingSelection[];
+    organizationId?: string | null;
+    customerId?: string | null;
+    subscriptionBundleSessionId?: string | null;
+    walkinQueueHoldId?: string | null;
+  },
+): Promise<string[]> {
+  const { data, error } = await supabase.rpc("get_available_booking_dates", {
+    p_organization_slug: input.organizationSlug,
+    p_barber_id: input.barberId,
+    p_local_dates: input.localDates,
+    p_selections: input.selections,
+    p_organization_id: input.organizationId ?? null,
+    p_customer_id: input.customerId ?? null,
+    p_subscription_bundle_session_id: input.subscriptionBundleSessionId ?? null,
+    p_walkin_queue_hold_id: input.walkinQueueHoldId ?? null,
+  });
+  if (error) throw new Error(error.message);
+  return (data as { dates?: string[] } | null)?.dates ?? [];
+}
+
 export async function getPublicBookingOrganization(
   supabase: SupabaseClient,
   bookingPublicId: string,
