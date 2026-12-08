@@ -3100,6 +3100,7 @@ export function CustomersManager({
                 {subscriptionControlTab === "CONTRACT" && <section className={styles.subscriptionBundleReview}>
                   <h3>Contrato</h3>
                   <p><strong>Modelo:</strong> {controlledContract?.template_name ?? "Contrato padrão ou legado"}</p>
+                  {Boolean(!controlledContract && subscription.contract_accepted_at && (subscription.plan as { contract_template_id?: string | null } | null)?.contract_template_id) && <p role="note" className={styles.notice}>Esta assinatura não tem um modelo congelado no aceite. O modelo vinculado ao plano não altera contratos já aceitos; para usá-lo, é necessário emitir um novo contrato para aceite.</p>}
                   <p><strong>Forma de aceite:</strong> {controlledContract?.acceptance_mode === "SELFIE" ? "Foto do rosto" : controlledContract?.acceptance_mode === "PHOTO_ID" ? "Documento com foto" : "Clique no botão"}</p>
                   <p><strong>Aceite:</strong> {subscription.contract_accepted_at ? new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: timezone }).format(new Date(String(subscription.contract_accepted_at))) : "Pendente"}</p>
                   <div className={styles.toolbarGroup}>
