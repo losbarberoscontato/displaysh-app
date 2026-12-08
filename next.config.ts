@@ -41,7 +41,7 @@ const securityHeaders = [
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
   { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
   { key: "X-DNS-Prefetch-Control", value: "off" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+  { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
 ];
 const contractPdfSecurityHeaders = securityHeaders.map((header) => header.key === "Content-Security-Policy"
   ? { ...header, value: header.value.replace("frame-ancestors 'none'", "frame-ancestors 'self'") }
