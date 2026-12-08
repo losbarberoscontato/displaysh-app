@@ -204,6 +204,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   const [bundleSessions, setBundleSessions] = useState<BundleSession[]>([]);
   const [bundleFixedSlots, setBundleFixedSlots] = useState<BundleFixedSlot[]>([]);
   const [activePlanTab, setActivePlanTab] = useState<ActivePlanTab>(initialTab);
+  const [contractPdfOpenFor, setContractPdfOpenFor] = useState<string | null>(null);
   const [sessionCancellationDraft, setSessionCancellationDraft] = useState<SessionCancellationDraft | null>(null);
   const [sessionActionBusy, setSessionActionBusy] = useState(false);
   const [bundleRescheduleDraft, setBundleRescheduleDraft] = useState<BundleRescheduleDraft | null>(null);
@@ -1171,7 +1172,12 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
             </table>
             {!agendaRows.length && <p className={styles.subscriptionHint}>Nenhuma sessão cadastrada.</p>}
           </div>}
-          {subscriptionDetailsLoaded && activePlanTab === "contrato" && <div className={styles.activePlanContract}><pre>{contractDocuments.find((item) => item.subscription_id === row.id)?.rendered_text ?? row.contract_body_snapshot ?? contractBody ?? "Contrato não disponível."}</pre>{row.contract_body_snapshot && <a href={`/api/contracts/pdf?subscriptionId=${encodeURIComponent(row.id)}`} target="_blank" rel="noreferrer">Abrir contrato em PDF</a>}</div>}
+          {subscriptionDetailsLoaded && activePlanTab === "contrato" && <div className={styles.activePlanContract}>
+            {(row.contract_body_snapshot || contractDocuments.some((document) => document.subscription_id === row.id && document.rendered_text)) && <button type="button" className={styles.activePlanContractButton} aria-expanded={contractPdfOpenFor === row.id} onClick={() => setContractPdfOpenFor((current) => current === row.id ? null : row.id)}>
+              {contractPdfOpenFor === row.id ? "Fechar contrato em PDF" : "Abrir contrato em PDF"}
+            </button>}
+            {contractPdfOpenFor === row.id && <iframe className={styles.activePlanContractPdf} title={`Contrato de ${row.plan?.name ?? "assinatura"}`} src={`/api/contracts/pdf?subscriptionId=${encodeURIComponent(row.id)}`} />}
+          </div>}
         </section>
       </article>
       {sessionCancellationDraft && <div className={styles.modalLayer} role="presentation">

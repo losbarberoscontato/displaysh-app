@@ -1,12 +1,16 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
+import sharp from "sharp";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 import { getAccessContext } from "@/lib/auth/context";
 import type { ContractItem, ContractSettings } from "@/lib/contract-model";
 
 export const runtime = "nodejs";
 
+type ContractValues = Record<string, string | null | undefined>;
+type RenderedItem = { kind: ContractItem["kind"]; text: string; asset_path?: string };
+
 function printable(text: string) {
-  return text.replaceAll("\u2011", "-").replaceAll("\u2013", "-").replaceAll("\u2014", "-").replaceAll("\u2022", "-").replaceAll("\u00a0", " ");
+  return text.replaceAll("\u00a0", " ").replaceAll("\u2011", "-");
 }
 
 function splitLines(text: string, font: PDFFont, size: number, width: number) {
@@ -27,20 +31,52 @@ function splitLines(text: string, font: PDFFont, size: number, width: number) {
   return lines;
 }
 
+function renderItems(items: ContractItem[], values: ContractValues, settings: Partial<ContractSettings>): RenderedItem[] {
+  let clauseNumber = 0;
+  let paragraphNumber = 0;
+  return items.map((item) => {
+    let text = item.text.replace(/\{\{([a-z_]+)\}\}/gu, (_match, key: string) => values[key] || `[INFORMAR ${key}]`);
+    if (item.kind === "CLAUSE") {
+      clauseNumber += 1;
+      paragraphNumber = 0;
+      text = `${settings.clause_format === "CLAUSULA" ? `CLÁUSULA ${clauseNumber}ª — ` : `${clauseNumber}. `}${text}`;
+    } else if (item.kind === "PARAGRAPH") {
+      paragraphNumber += 1;
+      const prefix = settings.paragraph_format === "DECIMAL" ? `${clauseNumber}.${paragraphNumber} `
+        : settings.paragraph_format === "WORD" ? `PARÁGRAFO ${paragraphNumber}º — `
+          : `§ ${paragraphNumber}º — `;
+      text = `${prefix}${text}`;
+    } else if (item.kind === "IMAGE") text = `[Imagem: ${text}]`;
+    return { kind: item.kind, text, ...(item.asset_path ? { asset_path: item.asset_path } : {}) };
+  });
+}
+
+function isContractData(value: unknown): value is {
+  organization_id: string; organization_name: string; logo_path: string | null; timezone: string;
+  body: string; template_name: string; items: ContractItem[]; settings: Partial<ContractSettings>;
+  values: ContractValues; accepted_at: string | null;
+} {
+  return Boolean(value && typeof value === "object" && "organization_id" in value && "body" in value);
+}
+
 export async function GET(request: Request) {
   const supabase = await getSupabaseServerClient();
   if (!supabase) return new Response("Indisponível", { status: 503 });
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) return new Response("Acesso negado", { status: 401 });
+
   const url = new URL(request.url);
   const templateId = url.searchParams.get("templateId");
   const subscriptionId = url.searchParams.get("subscriptionId");
   if (!templateId && !subscriptionId) return new Response("Contrato não informado", { status: 400 });
+
   let body = "";
   let organizationId = "";
   let items: ContractItem[] = [];
   let settings: Partial<ContractSettings> = {};
+  let values: ContractValues = {};
   let acceptedAt: string | null = null;
+  let organizationData: { name: string; logo_path: string | null; timezone: string } | null = null;
   if (templateId) {
     const context = await getAccessContext();
     if (context?.role !== "OWNER" || !context.organizationId) return new Response("Acesso negado", { status: 403 });
@@ -52,80 +88,137 @@ export async function GET(request: Request) {
     if (version.error || !version.data) return new Response("Modelo não encontrado", { status: 404 });
     const versionIds = await supabase.from("contract_template_versions").select("id").eq("template_id", templateId).eq("organization_id", context.organizationId);
     const ids = (versionIds.data ?? []).map((row) => row.id);
-    const last = ids.length ? await supabase.from("subscription_contract_documents").select("rendered_text,items,settings,subscription_id")
-      .eq("organization_id", context.organizationId).in("template_version_id", ids).order("created_at", { ascending: false }).limit(1).maybeSingle() : null;
-    body = last?.data?.rendered_text ?? (version.data.items as ContractItem[]).map((item) => item.text).join("\n\n");
-    items = (last?.data?.items ?? version.data.items) as ContractItem[];
-    settings = (last?.data?.settings ?? version.data.settings) as ContractSettings;
+    const last = ids.length ? await supabase.from("subscription_contract_documents")
+      .select("rendered_text,items,settings,values_snapshot")
+      .eq("organization_id", context.organizationId).in("template_version_id", ids)
+      .order("created_at", { ascending: false }).limit(1).maybeSingle() : null;
+    items = version.data.items as ContractItem[];
+    settings = version.data.settings as ContractSettings;
+    values = (last?.data?.values_snapshot ?? {}) as ContractValues;
+    body = renderItems(items, values, settings).map((item) => item.text).join("\n\n");
     organizationId = context.organizationId;
   } else {
-    const { data: subscription, error } = await supabase.from("customer_subscriptions")
-      .select("id,organization_id,contract_body_snapshot,contract_accepted_at").eq("id", subscriptionId!).single();
-    if (error || !subscription) return new Response("Contrato não encontrado", { status: 404 });
-    const doc = await supabase.from("subscription_contract_documents").select("rendered_text,items,settings")
-      .eq("subscription_id", subscription.id).eq("organization_id", subscription.organization_id).maybeSingle();
-    body = doc.data?.rendered_text ?? subscription.contract_body_snapshot ?? "";
-    items = (doc.data?.items ?? []) as ContractItem[];
-    settings = (doc.data?.settings ?? {}) as ContractSettings;
-    organizationId = subscription.organization_id;
-    acceptedAt = subscription.contract_accepted_at;
+    const { data, error } = await supabase.rpc("get_subscription_contract_pdf_data", { p_subscription_id: subscriptionId! });
+    if (error || !isContractData(data)) return new Response(error?.code === "42501" ? "Acesso negado" : "Contrato não encontrado", { status: error?.code === "42501" ? 403 : 404 });
+    body = data.body;
+    organizationId = data.organization_id;
+    items = data.items ?? [];
+    settings = data.settings ?? {};
+    values = data.values ?? {};
+    acceptedAt = data.accepted_at;
+    organizationData = { name: data.organization_name, logo_path: data.logo_path, timezone: data.timezone };
   }
   if (!body) return new Response("Contrato não disponível", { status: 404 });
-  const org = await supabase.from("organizations").select("name,logo_path,timezone").eq("id", organizationId).single();
-  if (!org.data) return new Response("Empresa não encontrada", { status: 404 });
+
+  if (!organizationData) {
+    const org = await supabase.from("organizations").select("name,logo_path,timezone").eq("id", organizationId).single();
+    if (!org.data) return new Response("Empresa não encontrada", { status: 404 });
+    organizationData = org.data;
+  }
+  const orgData = organizationData;
+
   const pdf = await PDFDocument.create();
   const storage = supabase.storage;
   const normal = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const pageWidth = 595.28; const pageHeight = 841.89;
-  const left = 50; const right = 50; const bottom = 57;
-  let page = pdf.addPage([pageWidth, pageHeight]);
-  let y = pageHeight - 55;
-  function newPage() { page = pdf.addPage([pageWidth, pageHeight]); y = pageHeight - 55; }
-  function draw(text: string, isBold = false, size = 10.5, gap = 12) {
-    const font = isBold ? bold : normal;
-    for (const line of splitLines(text, font, size, pageWidth - left - right)) {
-      if (y < bottom + 18) newPage();
-      page.drawText(line, { x: left, y, size, font, color: rgb(.14,.16,.15) });
-      y -= gap;
+  const pageWidth = 595.28;
+  const pageHeight = 841.89;
+  const left = 52;
+  const right = 52;
+  const bottom = 64;
+  const contentWidth = pageWidth - left - right;
+  let embeddedLogo: PDFImage | null = null;
+  if (settings.header !== false && settings.show_logo !== false && orgData.logo_path) {
+    try {
+      const logo = await storage.from("organization-logos").download(orgData.logo_path);
+      if (!logo.error && logo.data) {
+        const bytes = new Uint8Array(await logo.data.arrayBuffer());
+        const contentType = logo.data.type.toLowerCase();
+        if (contentType === "image/png" || orgData.logo_path.toLowerCase().endsWith(".png")) embeddedLogo = await pdf.embedPng(bytes);
+        else if (contentType === "image/webp") embeddedLogo = await pdf.embedPng(await sharp(bytes).png().toBuffer());
+        else embeddedLogo = await pdf.embedJpg(bytes);
+      }
+    } catch { embeddedLogo = null; }
+  }
+
+  let page: PDFPage = pdf.addPage([pageWidth, pageHeight]);
+  let y = pageHeight - 56;
+  function drawHeader(target: PDFPage) {
+    if (settings.header === false) { y = pageHeight - 55; return; }
+    if (embeddedLogo) {
+      const scale = Math.min(48 / embeddedLogo.width, 48 / embeddedLogo.height, 1);
+      const width = embeddedLogo.width * scale;
+      const height = embeddedLogo.height * scale;
+      target.drawImage(embeddedLogo, { x: left, y: pageHeight - 52 - height, width, height });
     }
-    y -= 8;
-  }
-  async function embedImage(path: string, bucket: string, maxWidth: number, maxHeight: number) {
-    const image = await storage.from(bucket).download(path);
-    if (image.error || !image.data) return false;
-    const bytes = new Uint8Array(await image.data.arrayBuffer());
-    const embedded = path.toLowerCase().endsWith(".png") ? await pdf.embedPng(bytes) : path.toLowerCase().match(/\.jpe?g$/u) ? await pdf.embedJpg(bytes) : null;
-    if (!embedded) return false;
-    const scale = Math.min(maxWidth / embedded.width, maxHeight / embedded.height, 1);
-    const width = embedded.width * scale; const height = embedded.height * scale;
-    if (y - height < bottom) newPage();
-    page.drawImage(embedded, { x: left, y: y - height, width, height });
-    y -= height + 10;
-    return true;
-  }
-  if (settings.header !== false) {
-    if (settings.show_logo !== false && org.data.logo_path) {
-      try { await embedImage(org.data.logo_path, "organization-logos", 75, 50); } catch { /* Text header remains. */ }
+    if (settings.show_name !== false) {
+      const nameX = embeddedLogo ? left + 62 : left;
+      target.drawText(orgData.name, { x: nameX, y: pageHeight - 62, size: 14, font: bold, color: rgb(.13, .20, .18) });
+      target.drawText("Documento contratual", { x: nameX, y: pageHeight - 79, size: 8, font: normal, color: rgb(.40, .45, .42) });
     }
-    if (settings.show_name !== false) draw(org.data.name, true, 14, 18);
-    page.drawLine({ start: { x: left, y }, end: { x: pageWidth - right, y }, thickness: .5, color: rgb(.55,.55,.55) });
-    y -= 20;
+    target.drawLine({ start: { x: left, y: pageHeight - 101 }, end: { x: pageWidth - right, y: pageHeight - 101 }, thickness: .8, color: rgb(.76, .78, .75) });
+    y = pageHeight - 126;
   }
-  const paragraphs = body.split(/\n\n+/u);
-  for (let i = 0; i < paragraphs.length; i++) {
-    const item = items[i];
-    if (item?.kind === "IMAGE" && item.asset_path) {
-      try { if (await embedImage(item.asset_path, "contract-assets", pageWidth - left - right, 300)) continue; } catch { /* Show text label. */ }
+  drawHeader(page);
+  function newPage() {
+    page = pdf.addPage([pageWidth, pageHeight]);
+    drawHeader(page);
+  }
+  function drawBlock(text: string, options: { bold?: boolean; size?: number; gap?: number; centered?: boolean } = {}) {
+    const font = options.bold ? bold : normal;
+    const size = options.size ?? 10.5;
+    const lineHeight = size * 1.48;
+    for (const line of splitLines(text, font, size, contentWidth)) {
+      if (y < bottom + lineHeight) newPage();
+      const lineWidth = font.widthOfTextAtSize(line, size);
+      const x = options.centered ? left + Math.max(0, (contentWidth - lineWidth) / 2) : left;
+      page.drawText(line, { x, y, size, font, color: rgb(.13, .15, .14) });
+      y -= lineHeight;
     }
-    draw(paragraphs[i], item?.kind === "TITLE" || item?.kind === "PARTY" || item?.kind === "NUMBER", item?.kind === "TITLE" ? 12 : 10.5);
+    y -= options.gap ?? 7;
   }
-  if (acceptedAt) draw(`Aceito em ${new Intl.DateTimeFormat("pt-BR", { dateStyle: "long", timeStyle: "short", timeZone: org.data.timezone }).format(new Date(acceptedAt))}.`, true);
+  async function drawContractImage(path: string) {
+    try {
+      const image = await storage.from("contract-assets").download(path);
+      if (image.error || !image.data) return false;
+      const bytes = new Uint8Array(await image.data.arrayBuffer());
+      const embedded = path.toLowerCase().endsWith(".png") ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
+      const scale = Math.min(contentWidth / embedded.width, 230 / embedded.height, 1);
+      const width = embedded.width * scale;
+      const height = embedded.height * scale;
+      if (y - height < bottom) newPage();
+      page.drawImage(embedded, { x: left + (contentWidth - width) / 2, y: y - height, width, height });
+      y -= height + 10;
+      return true;
+    } catch { return false; }
+  }
+
+  const renderedItems = items.length ? renderItems(items, values, settings) : body.split(/\n\n+/u).map((text) => ({ kind: "TEXT" as const, text }));
+  for (const item of renderedItems) {
+    if (item.kind === "IMAGE" && item.asset_path && await drawContractImage(item.asset_path)) continue;
+    if (item.kind === "TITLE") drawBlock(item.text, { bold: true, size: 15, gap: 5, centered: true });
+    else if (item.kind === "NUMBER") drawBlock(item.text, { bold: true, size: 10, gap: 13, centered: true });
+    else if (item.kind === "PARTY") drawBlock(item.text, { bold: true, size: 10.3, gap: 5 });
+    else if (item.kind === "CLAUSE") drawBlock(item.text, { bold: true, size: 10.3, gap: 6 });
+    else if (item.kind === "PARAGRAPH") drawBlock(item.text, { size: 10.3, gap: 5 });
+    else if (item.kind === "SIGNATURE") {
+      drawBlock(item.text, { size: 10, gap: 5 });
+      if (y < bottom + 70) newPage();
+      y -= 20;
+      page.drawLine({ start: { x: left + 12, y }, end: { x: left + contentWidth - 12, y }, thickness: .7, color: rgb(.42, .44, .42) });
+      y -= 16;
+    } else drawBlock(item.text, { size: 10.3, gap: 6 });
+  }
+  if (acceptedAt) drawBlock(`Aceito em ${new Intl.DateTimeFormat("pt-BR", { dateStyle: "long", timeStyle: "short", timeZone: orgData.timezone }).format(new Date(acceptedAt))}.`, { bold: true, size: 9.5, gap: 0 });
+
   const pages = pdf.getPages();
   pages.forEach((sheet, index) => {
     const footer = settings.footer?.trim();
-    if (footer) sheet.drawText(splitLines(footer, normal, 8, pageWidth - left - right)[0]?.slice(0, 120) ?? "", { x: left, y: 35, size: 8, font: normal });
-    sheet.drawText(`${index + 1}/${pages.length}`, { x: pageWidth - right - 25, y: 35, size: 8, font: normal });
+    if (footer) {
+      const footerLine = splitLines(footer, normal, 8, contentWidth)[0]?.slice(0, 130) ?? "";
+      sheet.drawText(footerLine, { x: left, y: 34, size: 8, font: normal, color: rgb(.38, .41, .39) });
+    }
+    sheet.drawText(`${index + 1} / ${pages.length}`, { x: pageWidth - right - 34, y: 34, size: 8, font: normal, color: rgb(.38, .41, .39) });
   });
   const bytes = await pdf.save();
   return new Response(Buffer.from(bytes), { headers: {

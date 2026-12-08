@@ -1291,4 +1291,5 @@ button.commissionRow:hover { border-color: #9ab297; background: #f8faf7; }
 .iconButton:hover:not(:disabled) { background: var(--surface-muted, #f1edf4); }
 .iconButton:disabled { opacity: .5; cursor: not-allowed; }
 .externalLinkHelp { display: flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--muted, #68706d); }
+.subscriptionContractPdf { display: block; width: 100%; height: min(72vh, 850px); min-height: 420px; margin-top: 14px; border: 1px solid var(--line, #d9ddd8); border-radius: 10px; background: #fff; }
 @media (max-width: 760px) { .modalTabs { padding-inline: 16px; } }

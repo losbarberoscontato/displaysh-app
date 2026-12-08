@@ -385,7 +385,12 @@
 .activePlanIconLink:focus-visible { outline: 3px solid color-mix(in srgb, var(--forest-900, #215f4d) 32%, transparent); outline-offset: 2px; }
 .activePlanActions button:disabled { color: #8d9690; cursor: not-allowed; opacity: .58; }
 .activePlanContract { padding: 14px; border: 1px solid var(--border, #ded8cc); border-radius: 12px; background: var(--surface, #fff); }
-.activePlanContract pre { margin: 0; color: var(--ink, #173c31); font: inherit; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
+.activePlanContractButton { min-height: 42px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--brand-primary, var(--forest-900, #2d153e)); color: var(--brand-on-primary, #fff); font: inherit; font-weight: 750; cursor: pointer; }
+.activePlanContractPdf { display: block; width: 100%; height: min(72vh, 850px); min-height: 420px; margin-top: 14px; border: 1px solid var(--border, #ded8cc); border-radius: 10px; background: #fff; }
+.profileTabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border, #ded8cc); }
+.profileTabs button { min-height: 40px; padding: 0 15px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--muted, #68736d); font: inherit; font-weight: 700; cursor: pointer; }
+.profileTabs .profileTabSelected { border-color: var(--border, #ded8cc); background: var(--surface-muted, #f3f0f6); color: var(--brand-primary, var(--forest-900, #2d153e)); }
+.profileAddressPanel { display: grid; gap: 12px; }
 .contractRequirements, .contractEvidence { display: grid; gap: .65rem; margin: 1rem 0; padding: 1rem; border: 1px solid #ded8cc; border-radius: 12px; background: #fff; }
 .contractRequirements label { display: grid; gap: .35rem; }
 .contractRequirements input, .contractEvidence input { font: inherit; padding: .65rem; border: 1px solid #ccc5d1; border-radius: 8px; max-width: 100%; }
@@ -769,6 +774,7 @@
   .cards,
   .barbers,
   .formGrid { grid-template-columns: 1fr; }
+  .activePlanContractPdf { height: 65vh; min-height: 360px; }
   .schedule,
   .schedule > section,
   .dates,

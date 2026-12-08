@@ -68,6 +68,8 @@ type Props = Omit<
   > & { subscriptionPlans?: unknown[] };
 type CustomerFilter = "ACTIVE" | "INACTIVE";
 type SubscriptionFilter = "ALL" | SubscriptionDisplayStatus;
+type CustomerAddressDraft = { street: string; number: string; complement: string; district: string; city: string; state: string; postal_code: string };
+const emptyCustomerAddress = (): CustomerAddressDraft => ({ street: "", number: "", complement: "", district: "", city: "", state: "", postal_code: "" });
 type BundleSessionEditor = {
   action: "EDIT" | "RESCHEDULE" | "ADD";
   sessionId: string | null;
@@ -382,6 +384,7 @@ export function CustomersManager({
   const [fixedScheduleEditDraft, setFixedScheduleEditDraft] = useState<FixedScheduleEditDraft | null>(null);
   const [subscriptionControlId, setSubscriptionControlId] = useState<string | null>(null);
   const [subscriptionControlTab, setSubscriptionControlTab] = useState<"SESSIONS" | "FINANCE" | "SUMMARY" | "CONTRACT">("SESSIONS");
+  const [contractPdfOpenFor, setContractPdfOpenFor] = useState<string | null>(null);
   const [controlledContract, setControlledContract] = useState<{ template_name: string; acceptance_mode: string; rendered_text: string } | null>(null);
   const [controlledEvidence, setControlledEvidence] = useState<{ kind: string; storage_path: string; created_at: string } | null>(null);
   const [subscriptionBundleContracts, setSubscriptionBundleContracts] = useState<Array<Record<string, unknown>>>([]);
@@ -431,7 +434,9 @@ export function CustomersManager({
   const [paymentTagIds, setPaymentTagIds] = useState<string[]>([]);
   const [paymentDescription, setPaymentDescription] = useState("");
   const [paymentDocumentNumber, setPaymentDocumentNumber] = useState("");
-  const [customerFormTab, setCustomerFormTab] = useState<"details" | "dependents">("details");
+  const [customerFormTab, setCustomerFormTab] = useState<"details" | "address" | "dependents">("details");
+  const [customerAddress, setCustomerAddress] = useState<CustomerAddressDraft>(emptyCustomerAddress);
+  const [customerAddressLoading, setCustomerAddressLoading] = useState(false);
   const [dependentDraft, setDependentDraft] = useState<{ id?: string; fullName: string; birthDate: string; relationship: "CHILD" | "SPOUSE" | "EMPLOYEE" | "PARENT" | "OTHER" }>({ fullName: "", birthDate: "", relationship: "CHILD" });
   const [todayTimestamp] = useState(() => Date.now());
   const bundleAvailabilityEditor = bundleSessionEditor && bundleSessionEditor.action !== "EDIT" ? bundleSessionEditor : null;
@@ -708,6 +713,21 @@ export function CustomersManager({
     return () => { active = false; };
   }, [organizationId, subscriptionControlId]);
 
+  useEffect(() => {
+    if (!formOpen || !editing || !contractsModuleEnabled) return;
+    let active = true;
+    void connectedClient().from("customer_contract_addresses")
+      .select("street,number,complement,district,city,state,postal_code")
+      .eq("organization_id", organizationId).eq("customer_id", editing.id).maybeSingle()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) setMessage(error.message);
+        setCustomerAddress({ ...emptyCustomerAddress(), ...(data ?? {}) });
+        setCustomerAddressLoading(false);
+      });
+    return () => { active = false; };
+  }, [contractsModuleEnabled, editing, formOpen, organizationId]);
+
   async function openContractEvidence() {
     if (!controlledEvidence) return;
     const { data, error } = await connectedClient().storage.from("contract-evidence")
@@ -825,12 +845,13 @@ export function CustomersManager({
     if (customer) {
       queueMicrotask(() => {
         setEditing(customer);
+        setCustomerAddressLoading(contractsModuleEnabled);
         setFormOpen(true);
         setCustomerFormTab("details");
         setHistoryCustomer(null);
       });
     }
-  }, [customers, subscriptions]);
+  }, [contractsModuleEnabled, customers, subscriptions]);
 
   function customerAppointments(customerId: string) {
     return appointments
@@ -891,6 +912,8 @@ export function CustomersManager({
 
   function openEdit(customer: CustomerRecord) {
     setEditing(customer);
+    setCustomerAddress(emptyCustomerAddress());
+    setCustomerAddressLoading(contractsModuleEnabled);
     setFormOpen(true);
     setMessage("");
     setCustomerFormTab("details");
@@ -905,9 +928,19 @@ export function CustomersManager({
   }
   async function removeDependent(id: string) { const saved = await runMutation(setMessage, async () => { await assertResult(await connectedClient().rpc("delete_customer_dependent", { p_organization_id: organizationId, p_dependent_id: id })); }, "Dependente excluído."); if (saved) router.refresh(); }
 
+  async function saveCustomerAddress(customer: CustomerRecord) {
+    const saved = await runMutation(setMessage, async () => {
+      await assertResult(await connectedClient().rpc("save_customer_contract_address", {
+        p_organization_id: organizationId, p_customer_id: customer.id, p_address: customerAddress,
+      }));
+    }, "Endereço salvo.");
+    if (saved) router.refresh();
+  }
+
   function closeForm() {
     setFormOpen(false);
     setEditing(null);
+    setCustomerAddressLoading(false);
     setCustomerFormTab("details");
     setDependentDraft({ fullName: "", birthDate: "", relationship: "CHILD" });
   }
@@ -922,7 +955,7 @@ export function CustomersManager({
       showManagerError("Informe um telefone válido com DDD e, se necessário, DDI.");
       return;
     }
-    if (!isCpfCnpjValid(String(data.get("cpf_cnpj") ?? ""))) {
+    if (!editing && !isCpfCnpjValid(String(data.get("cpf_cnpj") ?? ""))) {
       showManagerError("CPF/CNPJ deve ter 11 ou 14 dígitos.");
       return;
     }
@@ -938,21 +971,24 @@ export function CustomersManager({
       birth_date: String(data.get("birth_date") ?? "") || null,
       notes: String(data.get("notes") ?? "").trim() || null,
     };
-    const payload = editing?.auth_user_id
-      ? { notes: canonicalPayload.notes }
-      : canonicalPayload;
+    const payload = editing ? { notes: canonicalPayload.notes } : canonicalPayload;
+    let createdCustomerId: string | null = null;
     const saved = await runMutation(
       setMessage,
       async () => {
         const client = connectedClient();
-        const result = editing
-          ? await client
-              .from("customers")
-              .update(payload)
-              .eq("id", editing.id)
-              .eq("organization_id", organizationId)
-          : await client.from("customers").insert(payload);
-        await assertResult(result);
+        if (editing) {
+          await assertResult(await client.from("customers").update(payload).eq("id", editing.id).eq("organization_id", organizationId));
+          return;
+        }
+        const created = await client.from("customers").insert(payload).select("id").single();
+        if (created.error) throw created.error;
+        createdCustomerId = created.data.id;
+        if (contractsModuleEnabled && Object.values(customerAddress).some((value) => value.trim())) {
+          await assertResult(await client.rpc("save_customer_contract_address", {
+            p_organization_id: organizationId, p_customer_id: createdCustomerId, p_address: customerAddress,
+          }));
+        }
       },
       editing ? "Cliente atualizado." : "Cliente cadastrado.",
     );
@@ -960,6 +996,12 @@ export function CustomersManager({
       form.reset();
       setEditing(null);
       setFormOpen(false);
+      router.refresh();
+    } else if (createdCustomerId) {
+      form.reset();
+      setEditing(null);
+      setFormOpen(false);
+      setMessage("Erro: cliente cadastrado, mas o endereço não foi salvo. Reabra o cadastro para tentar novamente.");
       router.refresh();
     }
   }
@@ -2112,6 +2154,8 @@ export function CustomersManager({
             type="button"
             onClick={() => {
               setEditing(null);
+              setCustomerAddress(emptyCustomerAddress());
+              setCustomerAddressLoading(false);
               setCustomerFormTab("details");
               setFormOpen(true);
             }}
@@ -2258,6 +2302,7 @@ export function CustomersManager({
               <div className="form-modal__body customer-modal__body">
                 <div className="customer-modal__tabs" role="tablist" aria-label="Dados do cliente">
                   <button type="button" id="customer-details-tab" role="tab" aria-selected={customerFormTab === "details"} aria-controls="customer-details-panel" className={customerFormTab === "details" ? "is-active" : ""} onClick={() => setCustomerFormTab("details")}>Dados do cliente</button>
+                  {contractsModuleEnabled && <button type="button" id="customer-address-tab" role="tab" aria-selected={customerFormTab === "address"} aria-controls="customer-address-panel" className={customerFormTab === "address" ? "is-active" : ""} onClick={() => setCustomerFormTab("address")}>Endereço</button>}
                   <button type="button" id="customer-dependents-tab" role="tab" aria-selected={customerFormTab === "dependents"} aria-controls={editing ? "customer-dependents-panel" : undefined} className={customerFormTab === "dependents" ? "is-active" : ""} disabled={!editing} onClick={() => setCustomerFormTab("dependents")}>
                     Dependentes <span>{editing ? `${editing.dependents?.length ?? 0}/8` : "Após salvar"}</span>
                   </button>
@@ -2266,8 +2311,7 @@ export function CustomersManager({
                 <section id="customer-details-panel" className="customer-modal__panel" role="tabpanel" aria-labelledby="customer-details-tab" hidden={customerFormTab !== "details"}>
                   {editing?.auth_user_id && (
                     <p className="customer-canonical-notice">
-                      Dados controlados pelo cliente. Nome, telefone, e-mail e
-                      nascimento são atualizados pela conta global.
+                      Dados sensíveis são controlados pelo cliente. O gestor pode atualizar observações, endereço e dependentes.
                     </p>
                   )}
                   <div className="customer-modal__grid">
@@ -2278,11 +2322,11 @@ export function CustomersManager({
                         minLength={2}
                         maxLength={160}
                         defaultValue={editing?.full_name}
-                        disabled={Boolean(editing?.auth_user_id)}
+                        disabled={Boolean(editing)}
                       />
                     </Field>
                     <Field label="CPF/CNPJ">
-                      <input name="cpf_cnpj" inputMode="numeric" placeholder="CPF ou CNPJ" defaultValue={editing?.cpf_cnpj ? formatCpfCnpj(editing.cpf_cnpj) : ""} disabled={Boolean(editing?.auth_user_id)} onChange={(event) => { event.currentTarget.value = formatCpfCnpj(event.currentTarget.value); }} />
+                      <input name="cpf_cnpj" inputMode="numeric" placeholder="CPF ou CNPJ" defaultValue={editing?.cpf_cnpj ? formatCpfCnpj(editing.cpf_cnpj) : ""} disabled={Boolean(editing)} onChange={(event) => { event.currentTarget.value = formatCpfCnpj(event.currentTarget.value); }} />
                     </Field>
                     <Field label="Telefone">
                       <input
@@ -2291,7 +2335,7 @@ export function CustomersManager({
                         placeholder="11999999999 ou +5511999999999"
                         pattern="[+0-9][0-9\s().-]{7,20}"
                         defaultValue={editing?.phone_e164 ?? ""}
-                        disabled={Boolean(editing?.auth_user_id)}
+                        disabled={Boolean(editing)}
                       />
                     </Field>
                     <Field label="E-mail">
@@ -2299,7 +2343,7 @@ export function CustomersManager({
                         name="email"
                         type="email"
                         defaultValue={editing?.email ?? ""}
-                        disabled={Boolean(editing?.auth_user_id)}
+                        disabled={Boolean(editing)}
                       />
                     </Field>
                     <Field label="Nascimento (opcional)">
@@ -2307,7 +2351,7 @@ export function CustomersManager({
                         name="birth_date"
                         type="date"
                         defaultValue={editing?.birth_date ?? ""}
-                        disabled={Boolean(editing?.auth_user_id)}
+                        disabled={Boolean(editing)}
                       />
                     </Field>
                     <Field label="Observações" wide>
@@ -2319,6 +2363,19 @@ export function CustomersManager({
                     </Field>
                   </div>
                 </section>
+                {contractsModuleEnabled && <section id="customer-address-panel" className="customer-modal__panel" role="tabpanel" aria-labelledby="customer-address-tab" hidden={customerFormTab !== "address"}>
+                  <p className="customer-modal__hint">{editing ? "Endereço usado para preencher os contratos deste cliente." : "Endereço será salvo junto com o cadastro do cliente."}</p>
+                  {editing && customerAddressLoading ? <p role="status">Carregando endereço…</p> : <div className="customer-modal__grid">
+                    <Field label="Rua"><input value={customerAddress.street} onChange={(event) => setCustomerAddress((address) => ({ ...address, street: event.target.value }))} maxLength={160} /></Field>
+                    <Field label="Número"><input value={customerAddress.number} onChange={(event) => setCustomerAddress((address) => ({ ...address, number: event.target.value }))} maxLength={40} /></Field>
+                    <Field label="Complemento"><input value={customerAddress.complement} onChange={(event) => setCustomerAddress((address) => ({ ...address, complement: event.target.value }))} maxLength={120} /></Field>
+                    <Field label="Bairro"><input value={customerAddress.district} onChange={(event) => setCustomerAddress((address) => ({ ...address, district: event.target.value }))} maxLength={120} /></Field>
+                    <Field label="Cidade"><input value={customerAddress.city} onChange={(event) => setCustomerAddress((address) => ({ ...address, city: event.target.value }))} maxLength={120} /></Field>
+                    <Field label="Estado/UF"><input value={customerAddress.state} onChange={(event) => setCustomerAddress((address) => ({ ...address, state: event.target.value.toUpperCase().slice(0, 2) }))} maxLength={2} /></Field>
+                    <Field label="CEP" wide><input value={customerAddress.postal_code} onChange={(event) => setCustomerAddress((address) => ({ ...address, postal_code: event.target.value }))} maxLength={20} /></Field>
+                    {editing && <div className="customer-contract-address-save"><button type="button" className="button button--dark" onClick={() => void saveCustomerAddress(editing)}>Salvar endereço</button></div>}
+                  </div>}
+                </section>}
                 {editing && <section id="customer-dependents-panel" className="customer-modal__panel customer-modal__dependents" role="tabpanel" aria-labelledby="customer-dependents-tab" hidden={customerFormTab !== "dependents"}>
                   <header className="customer-modal__section-head">
                     <span><strong>Dependentes do cliente</strong><small>Cadastre até 8 pessoas que podem ser atendidas vinculadas a este cliente.</small></span>
@@ -3045,11 +3102,11 @@ export function CustomersManager({
                   <p><strong>Forma de aceite:</strong> {controlledContract?.acceptance_mode === "SELFIE" ? "Foto do rosto" : controlledContract?.acceptance_mode === "PHOTO_ID" ? "Documento com foto" : "Clique no botão"}</p>
                   <p><strong>Aceite:</strong> {subscription.contract_accepted_at ? new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: timezone }).format(new Date(String(subscription.contract_accepted_at))) : "Pendente"}</p>
                   <div className={styles.toolbarGroup}>
-                    <a className={styles.button} href={`/api/contracts/pdf?subscriptionId=${encodeURIComponent(subscriptionControlId)}`} target="_blank" rel="noreferrer">Abrir contrato em PDF</a>
+                    <button className={styles.button} type="button" aria-expanded={contractPdfOpenFor === subscriptionControlId} onClick={() => setContractPdfOpenFor((current) => current === subscriptionControlId ? null : subscriptionControlId)}>{contractPdfOpenFor === subscriptionControlId ? "Fechar contrato em PDF" : "Abrir contrato em PDF"}</button>
                     {controlledEvidence && <button className={`${styles.button} ${styles.buttonSoft}`} type="button" onClick={() => void openContractEvidence()}>{controlledEvidence.kind === "SELFIE" ? "Abrir foto do rosto" : "Abrir documento"}</button>}
                   </div>
                   {controlledEvidence && <p><small>Comprovante enviado em {new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: timezone }).format(new Date(controlledEvidence.created_at))}.</small></p>}
-                  <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{controlledContract?.rendered_text ?? "O contrato padrão desta assinatura está disponível no PDF."}</pre>
+                  {contractPdfOpenFor === subscriptionControlId && <iframe className={styles.subscriptionContractPdf} title="Contrato da assinatura" src={`/api/contracts/pdf?subscriptionId=${encodeURIComponent(subscriptionControlId)}`} />}
                 </section>}
                 {subscriptionControlTab === "SESSIONS" && <div className={styles.subscriptionControlLegend}><span><i className={styles.subscriptionDotAvailable} />Em aberto</span><span><i className={styles.subscriptionDotScheduled} />Agendada</span><span><i className={styles.subscriptionDotCompleted} />Concluída</span><span><i className={styles.subscriptionDotCanceled} />Cancelada</span></div>}
                 {isBundlePlan && subscriptionControlTab === "SUMMARY" && <section className={styles.subscriptionBundleReview}>

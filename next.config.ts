@@ -42,6 +42,9 @@ const securityHeaders = [
   { key: "X-DNS-Prefetch-Control", value: "off" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
 ];
+const contractPdfSecurityHeaders = securityHeaders.map((header) => header.key === "Content-Security-Policy"
+  ? { ...header, value: header.value.replace("frame-ancestors 'none'", "frame-ancestors 'self'") }
+  : header.key === "X-Frame-Options" ? { ...header, value: "SAMEORIGIN" } : header);
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
@@ -50,6 +53,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/(.*)", headers: securityHeaders },
+      { source: "/api/contracts/pdf", headers: contractPdfSecurityHeaders },
       {
         source: "/sw.js",
         headers: [{ key: "Cache-Control", value: "public, max-age=0, must-revalidate" }],

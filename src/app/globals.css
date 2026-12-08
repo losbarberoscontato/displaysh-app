@@ -1906,6 +1906,8 @@
   .customer-modal__panel[hidden] { display: none; }
   .customer-modal__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 18px; padding: 3px 1px 1px; }
   .customer-modal__grid > label { min-width: 0; }
+  .customer-contract-address-save { grid-column: 1 / -1; justify-self: start; }
+  .customer-contract-address-save { grid-column: 1 / -1; justify-self: start; }
   .customer-canonical-notice { margin: 0; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--forest-700) 18%, var(--border)); border-radius: 12px; background: color-mix(in srgb, var(--forest-700) 6%, var(--surface)); color: var(--ink-2); font-size: 11px; line-height: 1.55; }
   .customer-modal__dependents { display: grid; align-content: start; gap: 16px; }
   .customer-modal__section-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
@@ -1922,7 +1924,7 @@
   .customer-dependent-age { min-height: 39px; display: grid; align-content: center; gap: 2px; padding: 0 9px; border-radius: 9px; background: color-mix(in srgb, var(--forest-700) 8%, var(--surface)); }
   .customer-dependent-age small { color: var(--muted); font-size: 8px; }
   .customer-dependent-age strong { color: var(--forest-700); font-size: 12px; }
-  .customer-dependent-save { min-height: 39px; white-space: nowrap; }
+  .customer-dependent-save, .customer-contract-address-save { min-height: 39px; white-space: nowrap; }
   .customer-dependent-table { overflow: hidden; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
   .customer-dependent-table__head, .customer-dependent-table__row { display: grid; grid-template-columns: minmax(145px, 1.35fr) minmax(105px, .9fr) minmax(70px, .55fr) minmax(105px, .9fr) 76px; align-items: center; gap: 9px; padding: 10px 12px; font-size: 11px; }
   .customer-dependent-table__head { background: color-mix(in srgb, var(--forest-700) 7%, var(--surface)); color: var(--muted); font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; }
@@ -1936,7 +1938,7 @@
   .customer-dependents__empty > span { display: grid; gap: 3px; }
   .customer-dependents__empty strong { font-size: 11px; }
   .customer-dependents__empty small { color: var(--muted); font-size: 10px; }
-  @media (max-width: 720px) { .form-modal--customer { width: min(100%, 720px); max-height: calc(100dvh - 20px); } .customer-modal__body { padding: 16px; } .customer-modal__grid { grid-template-columns: 1fr; gap: 13px; } .customer-modal__tabs button { flex: 1; justify-content: center; padding-inline: 10px; font-size: 11px; } .customer-dependent-details { grid-template-columns: minmax(0, 1fr) 92px; } .customer-dependent-details label:nth-of-type(2), .customer-dependent-save { grid-column: 1 / -1; } .customer-dependent-save { width: 100%; justify-content: center; } .customer-dependent-table { overflow-x: auto; } .customer-dependent-table__head, .customer-dependent-table__row { min-width: 620px; } }
+  @media (max-width: 720px) { .form-modal--customer { width: min(100%, 720px); max-height: calc(100dvh - 20px); } .customer-modal__body { padding: 16px; } .customer-modal__grid { grid-template-columns: 1fr; gap: 13px; } .customer-modal__tabs button { flex: 1; justify-content: center; padding-inline: 10px; font-size: 11px; } .customer-dependent-details { grid-template-columns: minmax(0, 1fr) 92px; } .customer-dependent-details label:nth-of-type(2), .customer-dependent-save, .customer-contract-address-save { grid-column: 1 / -1; } .customer-dependent-save, .customer-contract-address-save { width: 100%; justify-content: center; } .customer-dependent-table { overflow-x: auto; } .customer-dependent-table__head, .customer-dependent-table__row { min-width: 620px; } }
   .customer-history-modal { width: min(94vw, 1040px); max-height: calc(100vh - 32px); }
   .customer-filter { min-width: 118px; border: 1px solid var(--border); border-radius: 999px; padding: 8px 12px; background: var(--sage-50); color: var(--forest-900); font: inherit; font-weight: 700; }
   .customer-inactivation-field { display: grid; gap: 6px; margin-bottom: 14px; color: var(--forest-900); font-size: .86rem; font-weight: 700; }

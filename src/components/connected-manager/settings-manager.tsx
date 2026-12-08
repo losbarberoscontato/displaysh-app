@@ -76,6 +76,8 @@ export function SettingsManager(props: Props) {
     const data = new FormData(event.currentTarget);
     const rawWhatsApp = String(data.get("public_contact_phone_e164") ?? "").trim();
     const publicContactPhone = rawWhatsApp ? normalizePhoneE164(rawWhatsApp) : null;
+    const businessEmail = String(data.get("business_email") ?? "").trim().toLowerCase() || null;
+    const cnpj = String(data.get("cnpj") ?? "").replace(/[^0-9a-z]/giu, "").toUpperCase() || null;
     if (rawWhatsApp && !publicContactPhone) {
       showManagerError("Informe um WhatsApp válido.");
       return;
@@ -88,6 +90,8 @@ export function SettingsManager(props: Props) {
         p_public_contact_phone_e164: publicContactPhone,
         p_logo_path: logoPath || null,
         p_cancellation_lead_minutes: Math.max(0, Number(data.get("cancellation_lead_minutes") ?? props.organization.cancellation_lead_minutes ?? 0)),
+        p_business_email: businessEmail,
+        p_cnpj: cnpj,
       }));
     }, "Regras da organização atualizadas.");
     if (saved) {
@@ -356,8 +360,9 @@ export function SettingsManager(props: Props) {
         <form className={styles.form} onSubmit={saveOrganization}>
           <Field label="Nome"><input name="name" required minLength={2} defaultValue={props.organization.name} /></Field>
           <Field label="Nome de usuário"><input name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" defaultValue={props.organization.slug} /></Field>
-          <Field label="E-mail"><input value={props.accountEmail ?? "Não disponível"} readOnly aria-readonly="true" /></Field>
+          <Field label="E-mail"><input name="business_email" type="email" maxLength={254} defaultValue={props.organization.business_email ?? ""} /></Field>
           <Field label="WhatsApp público"><input name="public_contact_phone_e164" inputMode="tel" placeholder="11999999999 ou +5511999999999" pattern="[+0-9][0-9\s().-]{7,20}" defaultValue={props.organization.public_contact_phone_e164 ?? ""} onBlur={(event) => { const normalized = normalizePhoneE164(event.currentTarget.value); if (normalized) event.currentTarget.value = normalized; }} /></Field>
+          <Field label="CNPJ"><input name="cnpj" inputMode="text" autoCapitalize="characters" maxLength={18} defaultValue={props.organization.cnpj ?? ""} placeholder="00.000.000/0000-00" /></Field>
           <Field label="Logomarca"><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void uploadLogo(event.target.files?.[0])} /><small>{logoPath ? "Logo cadastrada" : "PNG, JPEG ou WebP até 2 MB"}</small></Field>
           <button className={`${styles.button} ${styles.formWide}`} type="submit">Salvar regras</button>
         </form>
@@ -394,6 +399,8 @@ export function SettingsManager(props: Props) {
         <input type="hidden" name="name" value={props.organization.name} readOnly />
         <input type="hidden" name="slug" value={props.organization.slug} readOnly />
         <input type="hidden" name="public_contact_phone_e164" value={props.organization.public_contact_phone_e164 ?? ""} readOnly />
+        <input type="hidden" name="business_email" value={props.organization.business_email ?? ""} readOnly />
+        <input type="hidden" name="cnpj" value={props.organization.cnpj ?? ""} readOnly />
         <div className={styles.deadlineEditorField}>
           <Field label="Prazo Limite (minutos)">
             <input name="cancellation_lead_minutes" type="number" min="0" step="1" defaultValue={props.organization.cancellation_lead_minutes ?? 0} placeholder="Adicione o prazo limite em minutos" />

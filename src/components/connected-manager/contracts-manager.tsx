@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, FileDown, Pencil, Plus, Save, Settings2, X } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
-import { contractVariables, defaultContractSettings, type ContractAcceptanceMode, type ContractItem, type ContractItemKind, type ContractSettings } from "@/lib/contract-model";
+import { contractItemLabel, contractVariables, defaultContractSettings, type ContractAcceptanceMode, type ContractItem, type ContractItemKind, type ContractSettings } from "@/lib/contract-model";
 import type { ContractTemplateRow, loadContractsData } from "@/lib/contracts-server";
 import styles from "./contracts-manager.module.css";
 
@@ -34,6 +34,8 @@ export function ContractsManager(props: Props) {
   const [variableFor, setVariableFor] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const textareas = useRef(new Map<string, HTMLTextAreaElement>());
+  const selections = useRef(new Map<string, { start: number; end: number }>());
   const [linkedId, setLinkedId] = useState(props.plan?.contract_template_id ?? null);
   const versions = new Map(props.versions.map((version) => [version.id, version]));
   const visible = props.templates.filter((template) => template.active === (filter === "ACTIVE"));
@@ -46,6 +48,25 @@ export function ContractsManager(props: Props) {
   }
   function updateItem(id: string, patch: Partial<ContractItem>) {
     setDraft((current) => current && ({ ...current, items: current.items.map((item) => item.id === id ? { ...item, ...patch } : item) }));
+  }
+  function insertVariable(item: ContractItem, key: string) {
+    const textarea = textareas.current.get(item.id);
+    const hasCursor = Boolean(textarea && document.activeElement === textarea);
+    const remembered = selections.current.get(item.id);
+    const start = hasCursor ? textarea!.selectionStart : remembered?.start ?? item.text.length;
+    const end = hasCursor ? textarea!.selectionEnd : remembered?.end ?? item.text.length;
+    const token = `{{${key}}}`;
+    const prefix = !(hasCursor || remembered) && item.text && !item.text.endsWith(" ") ? " " : "";
+    const insertion = `${prefix}${token}`;
+    const text = `${item.text.slice(0, start)}${insertion}${item.text.slice(end)}`;
+    const caret = start + insertion.length;
+    updateItem(item.id, { text });
+    window.setTimeout(() => {
+      const current = textareas.current.get(item.id);
+      current?.focus();
+      current?.setSelectionRange(caret, caret);
+    }, 0);
+    setVariableFor(null);
   }
   function addItem(kind: ContractItemKind, afterId?: string) {
     const item: ContractItem = { id: crypto.randomUUID(), kind, text: kind === "DATE" ? "{{contract_date}}" : kind === "SIGNATURE" ? "Assinatura do contratante: {{customer_name}}" : "" };
@@ -148,15 +169,22 @@ export function ContractsManager(props: Props) {
       <p>Use variáveis entre chaves para preencher cada contrato. O texto jurídico e a gramática ficam sob controle do gestor.</p>
       <div className={styles.editorGrid}><div className={styles.items}><div className={styles.itemHeading}><span>Tipo de item</span><span>Texto</span></div>
         {draft.items.map((item, index) => <div className={styles.item} key={item.id}>
-          <div className={styles.itemControls}><strong>{itemLabels[item.kind]}</strong><div className={styles.itemButtons}>
+          <div className={styles.itemControls}><strong>{contractItemLabel(draft.items, index, draft.settings)}</strong>{item.kind === "TEXT" && <label className={styles.itemLabel}>Nome do item<input value={item.label ?? ""} onChange={(event) => updateItem(item.id, { label: event.target.value })} maxLength={80} placeholder="Texto" /></label>}<div className={styles.itemButtons}>
             <select aria-label={`Adicionar item após ${itemLabels[item.kind]}`} value="" onChange={(event) => { addItem(event.target.value as ContractItemKind, item.id); event.target.value = ""; }}><option value="">＋</option>{addKinds.map((kind) => <option key={kind} value={kind}>{itemLabels[kind]}</option>)}</select>
             <button type="button" aria-label="Mover para cima" disabled={index === 0} onClick={() => moveItem(item.id, -1)}>↑</button><button type="button" aria-label="Mover para baixo" disabled={index === draft.items.length - 1} onClick={() => moveItem(item.id, 1)}>↓</button>
             <button type="button" aria-label="Remover item" onClick={() => setDraft({ ...draft, items: draft.items.filter((entry) => entry.id !== item.id) })}><X size={15} /></button>
           </div></div>
           <div>{item.kind === "IMAGE" && <label className={styles.imageUpload}>Imagem <input type="file" accept="image/jpeg,image/png" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadImage(item.id, file); }} />{item.asset_path && <small>Imagem anexada</small>}</label>}
-            <textarea value={item.text} onChange={(event) => updateItem(item.id, { text: event.target.value })} rows={Math.max(2, Math.min(7, Math.ceil(item.text.length / 110)))} placeholder="Texto do item" />
-            <button type="button" className={styles.variableButton} onClick={() => setVariableFor(variableFor === item.id ? null : item.id)}>Inserir variável</button>
-            {variableFor === item.id && <div className={styles.variableList}>{contractVariables.map(([key, label]) => <button key={key} type="button" onClick={() => { updateItem(item.id, { text: `${item.text}${item.text.endsWith(" ") || !item.text ? "" : " "}{{${key}}}` }); setVariableFor(null); }} title={key}>{label}</button>)}</div>}
+            <textarea ref={(element) => { if (element) textareas.current.set(item.id, element); else textareas.current.delete(item.id); }} value={item.text} onChange={(event) => updateItem(item.id, { text: event.target.value })} onSelect={(event) => selections.current.set(item.id, { start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd })} onBlur={(event) => {
+              const next = event.relatedTarget;
+              if (next instanceof HTMLElement && next.closest("[data-contract-variable-trigger]")) selections.current.set(item.id, { start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd });
+              else selections.current.delete(item.id);
+            }} rows={Math.max(2, Math.min(7, Math.ceil(item.text.length / 110)))} placeholder="Texto do item" />
+            <button type="button" data-contract-variable-trigger className={styles.variableButton} onMouseDown={(event) => event.preventDefault()} onBlur={(event) => {
+              const next = event.relatedTarget;
+              if (!(next instanceof HTMLElement) || !next.closest("[data-contract-variable-option]")) selections.current.delete(item.id);
+            }} onClick={() => setVariableFor(variableFor === item.id ? null : item.id)}>Inserir variável</button>
+            {variableFor === item.id && <div className={styles.variableList}>{contractVariables.map(([key, label]) => <button key={key} type="button" data-contract-variable-option onMouseDown={(event) => event.preventDefault()} onClick={() => insertVariable(item, key)} title={key}>{label}</button>)}</div>}
           </div>
         </div>)}
         <div className={styles.addRow}>{addKinds.map((kind) => <button key={kind} type="button" onClick={() => addItem(kind)}><Plus size={15} /> {itemLabels[kind]}</button>)}</div>

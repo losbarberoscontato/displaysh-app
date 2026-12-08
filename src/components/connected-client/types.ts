@@ -90,6 +90,16 @@ export type Customer = {
   created_at?: string;
 };
 
+export type CustomerContractAddress = {
+  street: string;
+  number: string;
+  complement: string;
+  district: string;
+  city: string;
+  state: string;
+  postal_code: string;
+};
+
 export type CustomerDependent = {
   id: string;
   organization_id: string;

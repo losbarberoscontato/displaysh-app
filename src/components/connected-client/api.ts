@@ -11,6 +11,7 @@ import type {
   ClientEntryContext,
   ClientOrganization,
   Customer,
+  CustomerContractAddress,
   CustomerDependent,
   CustomerAppointment,
   NextCustomerAppointment,
@@ -173,6 +174,34 @@ export async function getMyCustomer(
     .maybeSingle();
   if (error) throw new Error(error.message);
   return (data as Customer | null) ?? null;
+}
+
+export async function getMyCustomerContractAddress(
+  supabase: SupabaseClient,
+  organizationId: string,
+): Promise<{ enabled: boolean; address: CustomerContractAddress }> {
+  const { data, error } = await supabase.rpc("get_my_customer_contract_address", { p_organization_id: organizationId });
+  if (error) throw new Error(error.message);
+  const value = data as { enabled?: boolean; address?: Partial<CustomerContractAddress> | null } | null;
+  return {
+    enabled: value?.enabled === true,
+    address: {
+      street: value?.address?.street ?? "", number: value?.address?.number ?? "",
+      complement: value?.address?.complement ?? "", district: value?.address?.district ?? "",
+      city: value?.address?.city ?? "", state: value?.address?.state ?? "",
+      postal_code: value?.address?.postal_code ?? "",
+    },
+  };
+}
+
+export async function saveMyCustomerContractAddress(
+  supabase: SupabaseClient,
+  input: { organizationId: string; customerId: string; address: CustomerContractAddress },
+): Promise<CustomerContractAddress> {
+  const { data, error } = await supabase.rpc("save_customer_contract_address", {
+    p_organization_id: input.organizationId, p_customer_id: input.customerId, p_address: input.address,
+  });
+  return assertData(data as CustomerContractAddress | null, error, "Não foi possível salvar endereço.");
 }
 
 export async function getPublicClientEntryContext(

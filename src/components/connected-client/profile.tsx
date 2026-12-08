@@ -4,11 +4,13 @@ import { Check, ChevronRight, Download, LoaderCircle, LogOut, MessageCircle, Pen
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getCustomerPrivacy,
+  getMyCustomerContractAddress,
   listCustomerDependents,
   createCustomerDependent,
   updateCustomerDependent,
   deleteCustomerDependent,
   recordWhatsappConsent,
+  saveMyCustomerContractAddress,
   submitPrivacyRequest,
   toClientError,
   upsertMyClientAccount,
@@ -16,7 +18,7 @@ import {
 import { useConnectedClient } from "@/components/connected-client/context";
 import { formatInstant, initials, locationLabel } from "@/components/connected-client/format";
 import { AuthPrompt, ConnectedClientGate } from "@/components/connected-client/state";
-import type { CustomerDependent, PrivacyRequest } from "@/components/connected-client/types";
+import type { CustomerContractAddress, CustomerDependent, PrivacyRequest } from "@/components/connected-client/types";
 import styles from "@/components/connected-client/connected-client.module.css";
 import { formatBirthDateInput, normalizeBirthDateInput, parseBirthDateInput } from "@/lib/birth-date";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
@@ -55,6 +57,13 @@ function ProfileContent() {
   const [communicationOpen, setCommunicationOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [dependentDraft, setDependentDraft] = useState<{ id?: string; fullName: string; birthDate: string; relationship: CustomerDependent["relationship"] }>({ fullName: "", birthDate: "", relationship: "CHILD" });
+  const [profileTab, setProfileTab] = useState<"personal" | "address">("personal");
+  const [contractAddressModule, setContractAddressModule] = useState<{ key: string; enabled: boolean }>({ key: "", enabled: false });
+  const [loadedAddressKey, setLoadedAddressKey] = useState("");
+  const [contractAddress, setContractAddress] = useState<CustomerContractAddress>({ street: "", number: "", complement: "", district: "", city: "", state: "", postal_code: "" });
+  const profileAddressKey = context && customer ? `${context.organization.id}:${customer.id}` : "";
+  const contractAddressEnabled = Boolean(profileAddressKey && contractAddressModule.key === profileAddressKey && contractAddressModule.enabled);
+  const contractAddressLoading = Boolean(profileAddressKey && loadedAddressKey !== profileAddressKey);
 
   useEffect(() => {
     if (!user) return;
@@ -75,6 +84,29 @@ function ProfileContent() {
   }, [context, customer, supabase]);
 
   useEffect(() => { queueMicrotask(() => { void loadDependents(); }); }, [loadDependents]);
+
+  useEffect(() => {
+    if (!supabase || !context || !customer) {
+      return;
+    }
+    let active = true;
+    void getMyCustomerContractAddress(supabase, context.organization.id).then((result) => {
+      if (!active) return;
+      const key = `${context.organization.id}:${customer.id}`;
+      setContractAddressModule({ key, enabled: result.enabled });
+      setContractAddress(result.address);
+      setLoadedAddressKey(key);
+      if (!result.enabled) setProfileTab("personal");
+    }).catch((cause: unknown) => {
+      if (!active) return;
+      setContractAddress({ street: "", number: "", complement: "", district: "", city: "", state: "", postal_code: "" });
+      const key = `${context.organization.id}:${customer.id}`;
+      setContractAddressModule({ key, enabled: false });
+      setLoadedAddressKey(key);
+      setError(toClientError(cause, "Não foi possível carregar o endereço."));
+    });
+    return () => { active = false; };
+  }, [context, customer, supabase]);
 
   const loadPrivacy = useCallback(async () => {
     if (!supabase || !context || !customer) {
@@ -142,6 +174,22 @@ function ProfileContent() {
       setNotice("Perfil atualizado.");
     } catch (cause: unknown) {
       setError(toClientError(cause, "Não foi possível salvar perfil."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveContractAddress() {
+    if (!supabase || !context || !customer || !contractAddressEnabled) return;
+    setBusy(true); setError("");
+    try {
+      const saved = await saveMyCustomerContractAddress(supabase, {
+        organizationId: context.organization.id, customerId: customer.id, address: contractAddress,
+      });
+      setContractAddress(saved);
+      setNotice("Endereço atualizado.");
+    } catch (cause: unknown) {
+      setError(toClientError(cause, "Não foi possível salvar endereço."));
     } finally {
       setBusy(false);
     }
@@ -224,9 +272,14 @@ function ProfileContent() {
           <section className={`${styles.panel} ${styles.collapsiblePanel}`}>
             <button type="button" className={styles.sectionToggle} onClick={() => setPersonalOpen((value) => !value)} aria-expanded={personalOpen} aria-controls="client-personal-data"><span className={styles.sectionIcon}><UserRound size={18} /></span><span><strong>Dados pessoais</strong></span><ChevronRight size={17} className={personalOpen ? styles.sectionToggleOpen : ""} /></button>
             {personalOpen && <div id="client-personal-data" className={styles.collapsibleContent}>
-              <div className={styles.formGrid}><label>Nome completo<input value={fullName} onChange={(event) => setFullName(event.target.value)} autoComplete="name" /></label><label>CPF/CNPJ<input value={cpfCnpj} onChange={(event) => setCpfCnpj(formatCpfCnpj(event.target.value))} placeholder="CPF ou CNPJ" inputMode="numeric" /></label><label>Telefone/Whatsapp<input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+5511999999999" inputMode="tel" autoComplete="tel" /></label><label>E-mail <small>gerenciado pela autenticação</small><input type="email" value={user.email ?? ""} disabled autoComplete="email" /></label><label>Data de nascimento <small>opcional · DD/MM/AAAA</small><input type="text" value={birthDate} onChange={(event) => setBirthDate(normalizeBirthDateInput(event.target.value))} placeholder="DD/MM/AAAA" inputMode="numeric" autoComplete="bday" maxLength={10} /></label></div>
-              <button type="button" className={`${styles.primaryButton} ${styles.profileSaveButton}`} disabled={busy} onClick={() => void saveProfile()}><Save size={16} /> {busy ? "Salvando…" : "Salvar dados"}</button>
-              <section className={`${styles.dependentsPanel} ${styles.collapsiblePanel} ${styles.profileSubcard}`}>
+              <div className={styles.profileTabs} role="tablist" aria-label="Cadastro do cliente">
+                <button type="button" role="tab" aria-selected={profileTab === "personal"} className={profileTab === "personal" ? styles.profileTabSelected : ""} onClick={() => setProfileTab("personal")}>Dados pessoais</button>
+                {contractAddressEnabled && <button type="button" role="tab" aria-selected={profileTab === "address"} className={profileTab === "address" ? styles.profileTabSelected : ""} onClick={() => setProfileTab("address")}>Endereço</button>}
+              </div>
+              {profileTab === "personal" ? <>
+                <div className={styles.formGrid}><label>Nome completo<input value={fullName} onChange={(event) => setFullName(event.target.value)} autoComplete="name" /></label><label>CPF/CNPJ<input value={cpfCnpj} onChange={(event) => setCpfCnpj(formatCpfCnpj(event.target.value))} placeholder="CPF ou CNPJ" inputMode="numeric" /></label><label>Telefone/Whatsapp<input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+5511999999999" inputMode="tel" autoComplete="tel" /></label><label>E-mail <small>gerenciado pela autenticação</small><input type="email" value={user.email ?? ""} disabled autoComplete="email" /></label><label>Data de nascimento <small>opcional · DD/MM/AAAA</small><input type="text" value={birthDate} onChange={(event) => setBirthDate(normalizeBirthDateInput(event.target.value))} placeholder="DD/MM/AAAA" inputMode="numeric" autoComplete="bday" maxLength={10} /></label></div>
+                <button type="button" className={`${styles.primaryButton} ${styles.profileSaveButton}`} disabled={busy} onClick={() => void saveProfile()}><Save size={16} /> {busy ? "Salvando…" : "Salvar dados"}</button>
+                <section className={`${styles.dependentsPanel} ${styles.collapsiblePanel} ${styles.profileSubcard}`}>
                 <button type="button" className={styles.sectionToggle} onClick={() => setDependentsOpen((value) => !value)} aria-expanded={dependentsOpen} aria-controls="client-dependents"><span className={styles.sectionIcon}><UserPlus size={18} /></span><span><strong>Dependentes</strong></span><ChevronRight size={17} className={dependentsOpen ? styles.sectionToggleOpen : ""} /></button>
                 {dependentsOpen && <div id="client-dependents" className={styles.dependentsContent}>
                   <div className={styles.dependentsForm}>
@@ -241,7 +294,21 @@ function ProfileContent() {
                     {dependents.map((item) => <div className={styles.dependentsTableRow} role="row" key={item.id}><span><strong>{item.full_name}</strong></span><span>{item.birth_date}</span><span>{dependentAge(item.birth_date)} anos</span><span>{({ CHILD: "Filho(a)", SPOUSE: "Cônjuge", EMPLOYEE: "Funcionário", PARENT: "Pai/Mãe", OTHER: "Outros" } as Record<string, string>)[item.relationship]}</span><span className={styles.dependentActions}><button type="button" className={styles.iconButtonSmall} aria-label={`Editar ${item.full_name}`} onClick={() => setDependentDraft({ id: item.id, fullName: item.full_name, birthDate: item.birth_date, relationship: item.relationship })}><Pencil size={15} /></button><button type="button" className={`${styles.iconButtonSmall} ${styles.iconButtonDanger}`} aria-label={`Excluir ${item.full_name}`} onClick={() => void removeDependent(item.id)}><Trash2 size={15} /></button></span></div>)}
                   </div> : <div className={styles.dependentsEmpty}><UserPlus size={19} /><span><strong>Nenhum dependente cadastrado</strong><small>Adicione alguém que poderá ser atendido no lugar do cliente.</small></span></div>}
                 </div>}
-              </section>
+                </section>
+              </> : <section role="tabpanel" className={styles.profileAddressPanel}>
+                {contractAddressLoading ? <p role="status">Carregando endereço…</p> : <>
+                  <div className={styles.formGrid}>
+                    <label>Rua<input value={contractAddress.street} onChange={(event) => setContractAddress((address) => ({ ...address, street: event.target.value }))} maxLength={160} autoComplete="street-address" /></label>
+                    <label>Número<input value={contractAddress.number} onChange={(event) => setContractAddress((address) => ({ ...address, number: event.target.value }))} maxLength={40} /></label>
+                    <label>Complemento<input value={contractAddress.complement} onChange={(event) => setContractAddress((address) => ({ ...address, complement: event.target.value }))} maxLength={120} /></label>
+                    <label>Bairro<input value={contractAddress.district} onChange={(event) => setContractAddress((address) => ({ ...address, district: event.target.value }))} maxLength={120} /></label>
+                    <label>Cidade<input value={contractAddress.city} onChange={(event) => setContractAddress((address) => ({ ...address, city: event.target.value }))} maxLength={120} /></label>
+                    <label>Estado/UF<input value={contractAddress.state} onChange={(event) => setContractAddress((address) => ({ ...address, state: event.target.value.toUpperCase().slice(0, 2) }))} maxLength={2} autoComplete="address-level1" /></label>
+                    <label>CEP<input value={contractAddress.postal_code} onChange={(event) => setContractAddress((address) => ({ ...address, postal_code: event.target.value }))} maxLength={20} autoComplete="postal-code" /></label>
+                  </div>
+                  <button type="button" className={`${styles.primaryButton} ${styles.profileSaveButton}`} disabled={busy} onClick={() => void saveContractAddress()}><Save size={16} /> {busy ? "Salvando…" : "Salvar endereço"}</button>
+                </>}
+              </section>}
             </div>}
           </section>
           <section className={`${styles.panel} ${styles.collapsiblePanel}`}>
