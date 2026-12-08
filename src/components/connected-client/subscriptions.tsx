@@ -236,7 +236,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   const [contractBody, setContractBody] = useState<string | null>(null);
   const [contractDocuments, setContractDocuments] = useState<ContractDocument[]>([]);
   const [contractInput, setContractInput] = useState<Record<string, string>>({});
-  const [contractEvidenceDrafts, setContractEvidenceDrafts] = useState<Record<string, { file: File | null; sourceFile: File | null }>>({});
+  const [contractEvidenceDrafts, setContractEvidenceDrafts] = useState<Record<string, { file: File | null; sourceFile: File | null; storagePath: string | null }>>({});
   const selfieCameraInputRef = useRef<HTMLInputElement | null>(null);
   const [contractUpdating, setContractUpdating] = useState(false);
   const [offerContractOpenFor, setOfferContractOpenFor] = useState<string | null>(null);
@@ -245,12 +245,35 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
   const activeContractEvidenceDraft = itemId ? contractEvidenceDrafts[itemId] : null;
   const contractFile = activeContractEvidenceDraft?.file ?? null;
   const contractSelfieSource = activeContractEvidenceDraft?.sourceFile ?? null;
-  function updateContractEvidenceDraft(update: Partial<{ file: File | null; sourceFile: File | null }>) {
-    if (!itemId) return;
+  function updateContractEvidenceDraft(subscriptionId: string, update: Partial<{ file: File | null; sourceFile: File | null; storagePath: string | null }>) {
     setContractEvidenceDrafts((current) => ({
       ...current,
-      [itemId]: { file: current[itemId]?.file ?? null, sourceFile: current[itemId]?.sourceFile ?? null, ...update },
+      [subscriptionId]: { file: current[subscriptionId]?.file ?? null, sourceFile: current[subscriptionId]?.sourceFile ?? null, storagePath: current[subscriptionId]?.storagePath ?? null, ...update },
     }));
+  }
+  async function saveContractSelfie(subscriptionId: string, photo: File) {
+    if (!context || !user?.id) {
+      const error = "Entre na sua conta para salvar a selfie.";
+      setMessage(error);
+      throw new Error(error);
+    }
+    const client = getSupabaseBrowserClient();
+    if (!client) {
+      const error = "Não foi possível conectar ao sistema. Atualize a página e tente novamente.";
+      setMessage(error);
+      throw new Error(error);
+    }
+    if (photo.type !== "image/jpeg" || photo.size > 10 * 1024 * 1024) {
+      throw new Error("Não foi possível preparar a selfie. Tire outra foto e tente novamente.");
+    }
+    const path = `${context.organization.id}/${subscriptionId}/${user.id}/${crypto.randomUUID()}.jpg`;
+    const { error } = await client.storage.from("contract-evidence").upload(path, photo, { upsert: false, contentType: photo.type });
+    if (error) {
+      setMessage("Não foi possível salvar a selfie. Verifique sua conexão e tente novamente.");
+      throw new Error(error.message);
+    }
+    updateContractEvidenceDraft(subscriptionId, { file: photo, sourceFile: null, storagePath: path });
+    setMessage("");
   }
   const customerDetailsKey = context && customer && user ? `${context.organization.id}:${customer.id}:${user.id}` : "";
   const subscriptionDetailsLoaded = Boolean(customerDetailsKey) && subscriptionDetailsLoadedFor === customerDetailsKey;
@@ -532,7 +555,8 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     setAcceptingSubscriptionOffer(true);
     try {
       const document = contractDocuments.find((item) => item.subscription_id === id);
-      const evidenceFile = contractEvidenceDrafts[id]?.file ?? null;
+      const evidenceDraft = contractEvidenceDrafts[id];
+      const evidenceFile = evidenceDraft?.file ?? null;
       if (document?.missing_variables.length) {
         setMessage("Preencha os dados pendentes e atualize o contrato antes do aceite.");
         return;
@@ -542,10 +566,14 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
         if (!["image/jpeg", "image/png", "image/webp"].includes(evidenceFile.type) || evidenceFile.size > 10 * 1024 * 1024) {
           setMessage("Use imagem JPG, PNG ou WebP de até 10 MB."); return;
         }
-        const ext = evidenceFile.type === "image/png" ? "png" : evidenceFile.type === "image/webp" ? "webp" : "jpg";
-        const path = `${context.organization.id}/${id}/${user?.id}/${crypto.randomUUID()}.${ext}`;
-        const upload = await client.storage.from("contract-evidence").upload(path, evidenceFile, { upsert: false, contentType: evidenceFile.type });
-        if (upload.error) { setMessage(upload.error.message); return; }
+        let path = evidenceDraft?.storagePath ?? null;
+        if (document.acceptance_mode === "PHOTO_ID") {
+          const ext = evidenceFile.type === "image/png" ? "png" : evidenceFile.type === "image/webp" ? "webp" : "jpg";
+          path = `${context.organization.id}/${id}/${user?.id}/${crypto.randomUUID()}.${ext}`;
+          const upload = await client.storage.from("contract-evidence").upload(path, evidenceFile, { upsert: false, contentType: evidenceFile.type });
+          if (upload.error) { setMessage(upload.error.message); return; }
+        }
+        if (!path) { setMessage("Salve a selfie antes de assinar."); return; }
         const registered = await client.rpc("register_subscription_contract_evidence", {
           p_organization_id: context.organization.id, p_subscription_id: id, p_storage_path: path,
         });
@@ -917,7 +945,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
     <article className={styles.subscriptionCard}>
       <h2>Detalhes do plano</h2><strong>{selectedPlan.version ? money(selectedPlan.version.price_cents) : "Valor sob consulta"}</strong>
       {selectedPlan.version && <p>{selectedPlan.version.billing_period === "BIWEEKLY" ? "Quinzenal" : "Mensal"} · {selectedPlan.version.duration_months} mês(es) · {selectedPlan.version.sessions_per_cycle} sessão(ões) por ciclo · pagamento: {paymentMethodLabel[selectedPlan.version.payment_method] ?? selectedPlan.version.payment_method}</p>}
-      {selectedPlanExternalLink && <a className={styles.externalLinkAction} href={selectedPlanExternalLink} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true" /> Ver informações do plano</a>}
+      {selectedPlanExternalLink && <a className={styles.externalLinkAction} href={selectedPlanExternalLink}><ExternalLink size={16} aria-hidden="true" /> Ver informações do plano</a>}
       {selectedPlan.service_ids.length > 0 && <div><h3>Serviços incluídos</h3><ul>{selectedPlan.service_ids.map((id) => <li key={id}>{context?.services.find((service) => service.id === id)?.name ?? "Serviço incluído"}</li>)}</ul></div>}
       {contractBody && <details><summary>Contrato padrão</summary><p>{contractBody}</p></details>}
     </article>
@@ -935,7 +963,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
       <h1 className={styles.subscriptionOfferTitle}>{selectedSubscriptionOffer.plan?.name ?? "Plano"}</h1>
     </header>
     <article className={styles.subscriptionCard}>
-      {selectedSubscriptionOfferExternalLink && <a className={styles.externalLinkAction} href={selectedSubscriptionOfferExternalLink} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} aria-hidden="true" /> Ver informações do plano</a>}
+      {selectedSubscriptionOfferExternalLink && <a className={styles.externalLinkAction} href={selectedSubscriptionOfferExternalLink}><ExternalLink size={16} aria-hidden="true" /> Ver informações do plano</a>}
       {selectedSubscriptionOffer.plan_version?.model === "SESSION_BUNDLE_V1" ? (() => {
         const version = selectedSubscriptionOffer.plan_version;
         const contract = selectedBundleOfferContract;
@@ -990,11 +1018,11 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
       </div> : null}
       {selectedOfferContractDocument?.acceptance_mode === "SELFIE" && <div className={`${styles.contractEvidence} ${styles.contractSelfieEvidence}`}>
         <strong>Foto do rosto</strong>
-        <span>Faça uma selfie para habilitar o aceite. A imagem será enviada ao assinar o contrato.</span>
+        <span>Faça uma selfie para habilitar o aceite do contrato.</span>
         <input ref={selfieCameraInputRef} hidden type="file" accept="image/*" capture="user" onChange={(event) => {
           const photo = event.currentTarget.files?.[0];
           if (!photo) return;
-          updateContractEvidenceDraft({ file: null, sourceFile: photo });
+          updateContractEvidenceDraft(selectedSubscriptionOffer.id, { file: null, sourceFile: photo, storagePath: null });
         }} />
         {contractSelfieSource ? <ContractSelfieEditor
           key={`${contractSelfieSource.name}:${contractSelfieSource.size}:${contractSelfieSource.lastModified}`}
@@ -1005,10 +1033,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
             input.value = "";
             input.click();
           }}
-          onSave={(photo) => {
-            updateContractEvidenceDraft({ file: photo, sourceFile: null });
-            setMessage("");
-          }}
+          onSave={(photo) => saveContractSelfie(selectedSubscriptionOffer.id, photo)}
         /> : <div className={styles.contractEvidenceActions}>
           {contractFile && <span role="status">Selfie salva e pronta para envio.</span>}
           <button type="button" className={styles.subscriptionSecondary} onClick={() => {
@@ -1022,7 +1047,7 @@ export function ConnectedSubscriptions({ view = "my-plans", itemId, initialTab =
       {selectedOfferContractDocument?.acceptance_mode === "PHOTO_ID" && <label className={styles.contractEvidence}>
         <strong>Documento com foto (CNH, RG ou passaporte)</strong>
         <span>Envie uma foto legível do documento para habilitar o aceite.</span>
-        <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => updateContractEvidenceDraft({ file: event.target.files?.[0] ?? null })} />
+        <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => updateContractEvidenceDraft(selectedSubscriptionOffer.id, { file: event.target.files?.[0] ?? null, sourceFile: null, storagePath: null })} />
       </label>}
       {message && <p role="alert">{message}</p>}
       <div className={styles.planActions}>

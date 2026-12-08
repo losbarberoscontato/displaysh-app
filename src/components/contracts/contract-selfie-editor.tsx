@@ -25,7 +25,7 @@ export function ContractSelfieEditor({
   onRetake,
 }: {
   sourceFile: File;
-  onSave: (file: File) => void;
+  onSave: (file: File) => Promise<void>;
   onRetake: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -33,7 +33,7 @@ export function ContractSelfieEditor({
   const dragRef = useRef<{ pointer: Point; offset: Point } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [saveError, setSaveError] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const [saving, setSaving] = useState(false);
@@ -102,7 +102,7 @@ export function ContractSelfieEditor({
     setZoom(nextZoom);
   }
 
-  function saveCrop() {
+  async function saveCrop() {
     const image = imageRef.current;
     if (!image || !loaded || saving) return;
     const scale = cropScale(image, zoom);
@@ -119,18 +119,23 @@ export function ContractSelfieEditor({
     context.fillRect(0, 0, EXPORT_SIZE, EXPORT_SIZE);
     context.drawImage(image, sourceX, sourceY, sourceSize, sourceSize, 0, 0, EXPORT_SIZE, EXPORT_SIZE);
     setSaving(true);
-    output.toBlob((blob) => {
+    setSaveError(null);
+    try {
+      const blob = await new Promise<Blob | null>((resolve) => output.toBlob(resolve, "image/jpeg", 0.88));
+      if (!blob) throw new Error("Não foi possível preparar a selfie. Tente novamente.");
+      await onSave(new File([blob], `selfie-${Date.now()}.jpg`, { type: "image/jpeg", lastModified: Date.now() }));
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Não foi possível salvar a selfie. Tente novamente.");
+    } finally {
       setSaving(false);
-      if (!blob) { setSaveError(true); return; }
-      onSave(new File([blob], `selfie-${Date.now()}.jpg`, { type: "image/jpeg", lastModified: Date.now() }));
-    }, "image/jpeg", 0.88);
+    }
   }
 
   return (
     <section className={styles.editor} aria-label="Ajustar selfie para o contrato">
       <p>Arraste a foto para ajustar o recorte e use o controle para aproximar.</p>
       {loadError && <p role="alert">Não foi possível abrir essa imagem. Tire outra selfie.</p>}
-      {saveError && <p role="alert">Não foi possível salvar o recorte. Tente novamente.</p>}
+      {saveError && <p role="alert">{saveError}</p>}
       <canvas
         ref={canvasRef}
         className={styles.cropCanvas}
@@ -151,7 +156,7 @@ export function ContractSelfieEditor({
         <input type="range" min="1" max="3" step="0.05" value={zoom} onChange={(event) => changeZoom(Number(event.target.value))} disabled={!loaded} />
       </label>
       <div className={styles.editorActions}>
-        <button type="button" className={styles.secondary} onClick={onRetake}>Refazer</button>
+        <button type="button" className={styles.secondary} onClick={onRetake} disabled={saving}>Refazer</button>
         <button type="button" className={styles.primary} onClick={saveCrop} disabled={!loaded || saving}>{saving ? "Salvando…" : "Salvar"}</button>
       </div>
     </section>
