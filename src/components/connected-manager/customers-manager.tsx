@@ -106,6 +106,30 @@ type BundleSessionAvailability = {
   slots: BundleSessionSlot[];
 };
 type SubscriptionBookingAvailability = BundleSessionAvailability;
+type SubscriptionRescheduleDateAvailability = {
+  key: string;
+  loading: boolean;
+  failed: boolean;
+  dates: string[];
+};
+type SubscriptionRescheduleDateRequest =
+  | {
+      kind: "BUNDLE";
+      key: string;
+      dates: string[];
+      organizationId: string;
+      subscriptionId: string;
+      sessionId: string | null;
+      barberId: string;
+    }
+  | {
+      kind: "LEGACY";
+      key: string;
+      dates: string[];
+      organizationSlug: string;
+      barberId: string;
+      serviceIds: string[];
+    };
 
 function shiftLocalDate(date: string, days: number): string {
   const [year, month, day] = date.split("-").map(Number);
@@ -117,6 +141,34 @@ function rescheduleDateBounds(originalDate: string | null, today: string) {
   const lowerBound = shiftLocalDate(originalDate, -14);
   const upperBound = shiftLocalDate(originalDate, 14);
   return { min: today > lowerBound ? today : lowerBound, max: upperBound };
+}
+
+function localDateRange(start: string, end: string): string[] {
+  if (start > end) return [];
+  const dates: string[] = [];
+  for (let date = start; date <= end && dates.length < 31; date = shiftLocalDate(date, 1)) dates.push(date);
+  return dates;
+}
+
+function formatLocalDateOption(date: string): string {
+  return new Intl.DateTimeFormat("pt-BR", {
+    weekday: "short",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(new Date(`${date}T12:00:00`));
+}
+
+function parseSubscriptionBundleSlots(data: unknown): BundleSessionSlot[] {
+  const rawSlots = (data as { slots?: unknown } | null)?.slots;
+  return Array.isArray(rawSlots)
+    ? rawSlots.flatMap((value: unknown) => {
+        if (typeof value !== "object" || value === null || !("starts_at" in value) || !("ends_at" in value)) return [];
+        const startsAt = value.starts_at;
+        const endsAt = value.ends_at;
+        return typeof startsAt === "string" && typeof endsAt === "string" ? [{ starts_at: startsAt, ends_at: endsAt }] : [];
+      })
+    : [];
 }
 
 function dateInTimezone(date: Date, timezone: string): string {
@@ -405,6 +457,8 @@ export function CustomersManager({
   const [bundleSessionSaving, setBundleSessionSaving] = useState(false);
   const [bundleSessionAvailability, setBundleSessionAvailability] = useState<BundleSessionAvailability>({ key: "", loading: false, failed: false, slots: [] });
   const [bundleSessionAvailabilityRevision, setBundleSessionAvailabilityRevision] = useState(0);
+  const [subscriptionRescheduleDatePage, setSubscriptionRescheduleDatePage] = useState(0);
+  const [subscriptionRescheduleDateAvailability, setSubscriptionRescheduleDateAvailability] = useState<SubscriptionRescheduleDateAvailability>({ key: "", loading: false, failed: false, dates: [] });
   const [bundleSessionDeletingId, setBundleSessionDeletingId] = useState<string | null>(null);
   const [deletingSubscriptionId, setDeletingSubscriptionId] = useState<string | null>(null);
   const [subscriptionCycleDeleteTarget, setSubscriptionCycleDeleteTarget] = useState<Record<string, unknown> | null>(null);
@@ -461,6 +515,131 @@ export function CustomersManager({
   const subscriptionBookingSlots = subscriptionBookingAvailabilityMatches
     ? subscriptionBookingAvailability.slots
     : [];
+  const bundleRescheduleEditorAction = bundleAvailabilityEditor?.action ?? null;
+  const bundleRescheduleOriginalDate = bundleAvailabilityEditor?.originalDate ?? null;
+  const subscriptionRescheduleDateRequest = useMemo<SubscriptionRescheduleDateRequest | null>(() => {
+    if (bundleRescheduleEditorAction === "RESCHEDULE"
+      && organizationId
+      && bundleAvailabilitySubscriptionId
+      && bundleAvailabilityBarberId) {
+      const bounds = rescheduleDateBounds(bundleRescheduleOriginalDate, todayInOrganization);
+      let start = bounds.min;
+      let end = bounds.max;
+      if (!end) {
+        start = shiftLocalDate(start, subscriptionRescheduleDatePage * 14);
+        end = shiftLocalDate(start, 13);
+      }
+      const dates = localDateRange(start, end);
+      return {
+        kind: "BUNDLE",
+        key: JSON.stringify(["BUNDLE", organizationId, bundleAvailabilitySubscriptionId, bundleAvailabilitySessionId, bundleAvailabilityBarberId, dates]),
+        dates,
+        organizationId,
+        subscriptionId: bundleAvailabilitySubscriptionId,
+        sessionId: bundleAvailabilitySessionId || null,
+        barberId: bundleAvailabilityBarberId,
+      };
+    }
+    if (subscriptionBooking?.mode === "RESCHEDULE"
+      && organizationSlug
+      && subscriptionBookingBarberId) {
+      const bounds = rescheduleDateBounds(subscriptionBooking.referenceDate, todayInOrganization);
+      const dates = bounds.max ? localDateRange(bounds.min, bounds.max) : [];
+      return {
+        kind: "LEGACY",
+        key: JSON.stringify(["LEGACY", organizationId, subscriptionBooking.sessionId, subscriptionBookingBarberId, subscriptionBooking.serviceIds, dates]),
+        dates,
+        organizationSlug,
+        barberId: subscriptionBookingBarberId,
+        serviceIds: subscriptionBooking.serviceIds,
+      };
+    }
+    return null;
+  }, [
+    bundleRescheduleEditorAction,
+    bundleRescheduleOriginalDate,
+    bundleAvailabilityBarberId,
+    bundleAvailabilitySessionId,
+    bundleAvailabilitySubscriptionId,
+    organizationId,
+    organizationSlug,
+    subscriptionBooking,
+    subscriptionBookingBarberId,
+    subscriptionRescheduleDatePage,
+    todayInOrganization,
+  ]);
+  const subscriptionRescheduleDateAvailabilityMatches = Boolean(subscriptionRescheduleDateRequest)
+    && subscriptionRescheduleDateAvailability.key === subscriptionRescheduleDateRequest?.key;
+  const subscriptionRescheduleDatesLoading = Boolean(subscriptionRescheduleDateRequest)
+    && (!subscriptionRescheduleDateAvailabilityMatches || subscriptionRescheduleDateAvailability.loading);
+  const availableSubscriptionRescheduleDates = subscriptionRescheduleDateAvailabilityMatches
+    ? subscriptionRescheduleDateAvailability.dates
+    : [];
+
+  useEffect(() => {
+    const request = subscriptionRescheduleDateRequest;
+    if (!request) {
+      queueMicrotask(() => setSubscriptionRescheduleDateAvailability({ key: "", loading: false, failed: false, dates: [] }));
+      return;
+    }
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setSubscriptionRescheduleDateAvailability({ key: request.key, loading: true, failed: false, dates: [] });
+    });
+    void (async () => {
+      const dates = request.dates;
+      const available = new Array<boolean>(dates.length).fill(false);
+      let failed = false;
+      let nextIndex = 0;
+      const checkNextDate = async () => {
+        while (active) {
+          const index = nextIndex++;
+          if (index >= dates.length) return;
+          const date = dates[index];
+          try {
+            const result = request.kind === "BUNDLE"
+              ? await connectedClient().rpc("get_manager_subscription_bundle_slots", {
+                  p_organization_id: request.organizationId,
+                  p_subscription_id: request.subscriptionId,
+                  p_session_id: request.sessionId,
+                  p_barber_id: request.barberId,
+                  p_local_date: date,
+                })
+              : request.serviceIds.length > 0
+                ? await connectedClient().rpc("get_available_slots", {
+                    p_organization_slug: request.organizationSlug,
+                    p_barber_id: request.barberId,
+                    p_local_date: date,
+                    p_selections: request.serviceIds.map((serviceId) => ({ type: "SERVICE", service_id: serviceId, quantity: 1 })),
+                  })
+                : null;
+            if (!result) throw new Error("Não há serviços vinculados à sessão.");
+            if (result.error) throw new Error(result.error.message);
+            available[index] = parseSubscriptionBundleSlots(result.data).length > 0;
+          } catch {
+            failed = true;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(5, dates.length) }, () => checkNextDate()));
+      if (!active) return;
+      const availableDates = failed ? [] : dates.filter((_, index) => available[index]);
+      setSubscriptionRescheduleDateAvailability({ key: request.key, loading: false, failed, dates: availableDates });
+      if (!failed) {
+        if (request.kind === "BUNDLE") {
+          setBundleSessionEditor((current) => {
+            if (!current || current.action !== "RESCHEDULE") return current;
+            if (availableDates.includes(current.localDate)) return current;
+            return { ...current, localDate: availableDates[0] ?? "", slotStartsAt: "" };
+          });
+        } else {
+          setSubscriptionBookingDate((current) => availableDates.includes(current) ? current : availableDates[0] ?? "");
+          setSubscriptionBookingSlotStartsAt("");
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, [subscriptionRescheduleDateRequest]);
 
   useEffect(() => {
     if (!subscriptionBookingAvailabilityKey || !subscriptionBooking) {
@@ -502,7 +681,7 @@ export function CustomersManager({
       }
     })();
     return () => { active = false; };
-  }, [organizationSlug, organizationId, subscriptionBookingAvailabilityKey, subscriptionBooking?.sessionId, subscriptionBooking?.serviceIds, subscriptionBookingBarberId, subscriptionBookingDate]);
+  }, [organizationSlug, organizationId, subscriptionBookingAvailabilityKey, subscriptionBooking, subscriptionBooking?.sessionId, subscriptionBooking?.serviceIds, subscriptionBookingBarberId, subscriptionBookingDate]);
 
   useEffect(() => {
     if (!bundleAvailabilityKey) {
@@ -1903,6 +2082,7 @@ export function CustomersManager({
     setSubscriptionBookingTime(localStart.time);
     setSubscriptionBookingBarberId(appointment.barber_id);
     setSubscriptionBookingSlotStartsAt("");
+    setSubscriptionRescheduleDatePage(0);
     setSubscriptionOverdueReason("");
   }
 
@@ -1980,6 +2160,7 @@ export function CustomersManager({
     const currentBarberId = String(appointment?.barber_id ?? session?.substitute_barber_id ?? session?.barber_id ?? eligible[0].id);
 
     setBundleSessionAuxiliaryDrafts([]);
+    setSubscriptionRescheduleDatePage(0);
     if (action === "EDIT" && appointmentId && appointment?.status === "CONFIRMED") {
       const appointmentItemsForSession = subscriptionBundleAppointmentItems.filter((item) => String(item.appointment_id) === appointmentId);
       const auxiliaries = subscriptionBundleAuxiliaries
@@ -3446,7 +3627,12 @@ export function CustomersManager({
                 {bundleSessionEditor.action !== "EDIT" && <>
                   <label>Profissional<span className="select-input"><select value={bundleSessionEditor.barberId} onChange={(event) => setBundleSessionEditor((current) => current ? { ...current, barberId: event.target.value, slotStartsAt: "" } : current)} required><option value="">Selecione</option>{eligible.map((barber) => <option key={barber.id} value={barber.id}>{barber.display_name}</option>)}</select><ChevronDown size={15} /></span></label>
                   <div className="form-grid">
-                    <label>Data<span className="input-shell"><CalendarDays size={17} /><input type="date" value={bundleSessionEditor.localDate} min={bundleDateBounds.min} max={bundleDateBounds.max} disabled={!bundleSessionEditor.barberId} onChange={(event) => setBundleSessionEditor((current) => current ? { ...current, localDate: event.target.value, slotStartsAt: "" } : current)} required /></span></label>
+                    {bundleSessionEditor.action === "RESCHEDULE"
+                      ? <label>Dia disponível<span className="select-input"><select value={bundleSessionEditor.localDate} onChange={(event) => setBundleSessionEditor((current) => current ? { ...current, localDate: event.target.value, slotStartsAt: "" } : current)} disabled={!bundleSessionEditor.barberId || subscriptionRescheduleDatesLoading || (subscriptionRescheduleDateAvailabilityMatches && subscriptionRescheduleDateAvailability.failed) || availableSubscriptionRescheduleDates.length === 0} required>
+                          <option value="">{!bundleSessionEditor.barberId ? "Selecione um profissional" : subscriptionRescheduleDatesLoading ? "Consultando dias com horários…" : subscriptionRescheduleDateAvailability.failed && subscriptionRescheduleDateAvailabilityMatches ? "Não foi possível consultar" : availableSubscriptionRescheduleDates.length ? "Selecione um dia" : "Nenhum dia disponível"}</option>
+                          {availableSubscriptionRescheduleDates.map((date) => <option key={date} value={date}>{formatLocalDateOption(date)}</option>)}
+                        </select><ChevronDown size={15} /></span></label>
+                      : <label>Data<span className="input-shell"><CalendarDays size={17} /><input type="date" value={bundleSessionEditor.localDate} min={bundleDateBounds.min} max={bundleDateBounds.max} disabled={!bundleSessionEditor.barberId} onChange={(event) => setBundleSessionEditor((current) => current ? { ...current, localDate: event.target.value, slotStartsAt: "" } : current)} required /></span></label>}
                     <label>Horário disponível<span className="select-input"><select value={bundleSessionEditor.slotStartsAt} onChange={(event) => setBundleSessionEditor((current) => current ? { ...current, slotStartsAt: event.target.value } : current)} disabled={bundleAvailabilityLoading || bundleSessionAvailability.failed || availableBundleSlots.length === 0} required>
                       <option value="">{bundleAvailabilityLoading ? "Consultando horários…" : bundleSessionAvailability.failed && bundleAvailabilityMatches ? "Não foi possível consultar" : availableBundleSlots.length ? "Selecione um horário" : "Nenhum horário livre"}</option>
                       {availableBundleSlots.map((slot) => {
@@ -3456,7 +3642,13 @@ export function CustomersManager({
                       })}
                     </select><ChevronDown size={15} /></span></label>
                   </div>
+                  {bundleSessionEditor.action === "RESCHEDULE" && !bundleSessionEditor.originalDate && <div className={styles.toolbarGroup}>
+                    <button type="button" className={`${styles.button} ${styles.buttonSoft}`} disabled={subscriptionRescheduleDatePage === 0 || subscriptionRescheduleDatesLoading} onClick={() => { setSubscriptionRescheduleDatePage((page) => Math.max(0, page - 1)); setBundleSessionEditor((current) => current ? { ...current, slotStartsAt: "" } : current); }}>Dias anteriores</button>
+                    <button type="button" className={`${styles.button} ${styles.buttonSoft}`} disabled={subscriptionRescheduleDatesLoading} onClick={() => { setSubscriptionRescheduleDatePage((page) => page + 1); setBundleSessionEditor((current) => current ? { ...current, slotStartsAt: "" } : current); }}>Próximos dias</button>
+                  </div>}
                   {bundleSessionEditor.action === "RESCHEDULE" && !bundleHasFutureDateInWindow && <p className={styles.subscriptionBookingHint} role="alert">Não há datas futuras dentro do limite de 2 semanas da data original da sessão.</p>}
+                  {bundleSessionEditor.action === "RESCHEDULE" && subscriptionRescheduleDateAvailability.failed && subscriptionRescheduleDateAvailabilityMatches && <p className={styles.subscriptionBookingHint} role="alert">Não foi possível consultar os dias disponíveis. Tente novamente ou escolha outro profissional.</p>}
+                  {bundleSessionEditor.action === "RESCHEDULE" && subscriptionRescheduleDateAvailabilityMatches && !subscriptionRescheduleDatesLoading && !subscriptionRescheduleDateAvailability.failed && availableSubscriptionRescheduleDates.length === 0 && <p className={styles.subscriptionBookingHint}>Nenhum dia com horário livre nesta faixa. Consulte os próximos dias ou verifique escala e serviços do profissional.</p>}
                   {bundleSessionAvailability.failed && bundleAvailabilityMatches && <p className={styles.subscriptionBookingHint} role="alert">Não foi possível consultar disponibilidade. Confira o limite de 2 semanas, altere a data ou tente novamente.</p>}
                   {!bundleAvailabilityLoading && !bundleSessionAvailability.failed && bundleAvailabilityMatches && availableBundleSlots.length === 0 && <p className={styles.subscriptionBookingHint}>Nenhum horário livre nesta data. Verifique escala, bloqueios e atendimentos já marcados.</p>}
                   {bundleSessionEditor.action === "ADD" && <p className={styles.subscriptionBookingHint}>A comissão seguirá a regra vigente do profissional escolhido. Nenhuma parcela será criada ou alterada.</p>}
@@ -3466,7 +3658,7 @@ export function CustomersManager({
                 {bundleSessionEditor.lateCancellation
                   ? <button type="button" className="button button--ghost" disabled={bundleSessionSaving} onClick={() => setBundleSessionEditor(null)}>Manter cancelamento</button>
                   : <button type="button" className="button button--ghost" disabled={bundleSessionSaving} onClick={() => setBundleSessionEditor(null)}>Cancelar</button>}
-                <button type="submit" className="button button--dark" disabled={bundleSessionSaving || !bundleSessionEditor.barberId || (bundleSessionEditor.action !== "EDIT" && (!selectedBundleSlot || bundleAvailabilityLoading || bundleSessionAvailability.failed)) || (bundleSessionEditor.lateCancellation && !bundleSessionEditor.sessionId)}>
+                <button type="submit" className="button button--dark" disabled={bundleSessionSaving || !bundleSessionEditor.barberId || (bundleSessionEditor.action !== "EDIT" && (!selectedBundleSlot || bundleAvailabilityLoading || bundleSessionAvailability.failed)) || (bundleSessionEditor.action === "RESCHEDULE" && (!subscriptionRescheduleDateAvailabilityMatches || subscriptionRescheduleDatesLoading || subscriptionRescheduleDateAvailability.failed || !availableSubscriptionRescheduleDates.includes(bundleSessionEditor.localDate))) || (bundleSessionEditor.lateCancellation && !bundleSessionEditor.sessionId)}>
                   {bundleSessionSaving ? "Salvando…" : bundleSessionEditor.action === "EDIT" ? "Salvar alterações" : bundleSessionEditor.lateCancellation ? "Agendar mesmo assim" : bundleSessionEditor.action === "ADD" ? "Adicionar e agendar" : currentAppointment?.status === "CONFIRMED" ? "Confirmar reagendamento" : "Agendar sessão"}
                 </button>
               </div>
@@ -3491,7 +3683,12 @@ export function CustomersManager({
                 <label>Cliente<span className="input-shell"><UserRound size={17} /><input value={customer?.full_name ?? "Cliente"} readOnly /></span></label>
                 <label>Serviço ou pacote<span className="input-shell"><input value={subscriptionBooking.planName} readOnly /></span></label>
                 <label>Profissional<span className="select-input"><select value={subscriptionBookingBarberId} onChange={(event) => { setSubscriptionBookingBarberId(event.target.value); setSubscriptionBookingSlotStartsAt(""); }} required><option value="">Selecione</option>{eligible.map((barber) => <option key={barber.id} value={barber.id}>{barber.display_name}</option>)}</select><ChevronDown size={15} /></span></label>
-                <div className="form-grid"><label>Data<span className="input-shell"><CalendarDays size={17} /><input type="date" value={subscriptionBookingDate} min={bookingBounds.min} max={bookingBounds.max} onChange={(event) => { setSubscriptionBookingDate(event.target.value); setSubscriptionBookingSlotStartsAt(""); }} required /></span></label>
+                <div className="form-grid">{subscriptionBooking.mode === "RESCHEDULE"
+                    ? <label>Dia disponível<span className="select-input"><select value={subscriptionBookingDate} onChange={(event) => { setSubscriptionBookingDate(event.target.value); setSubscriptionBookingSlotStartsAt(""); }} disabled={!subscriptionBookingBarberId || subscriptionRescheduleDatesLoading || (subscriptionRescheduleDateAvailabilityMatches && subscriptionRescheduleDateAvailability.failed) || availableSubscriptionRescheduleDates.length === 0} required>
+                        <option value="">{!subscriptionBookingBarberId ? "Selecione um profissional" : subscriptionRescheduleDatesLoading ? "Consultando dias com horários…" : subscriptionRescheduleDateAvailability.failed && subscriptionRescheduleDateAvailabilityMatches ? "Não foi possível consultar" : availableSubscriptionRescheduleDates.length ? "Selecione um dia" : "Nenhum dia disponível"}</option>
+                        {availableSubscriptionRescheduleDates.map((date) => <option key={date} value={date}>{formatLocalDateOption(date)}</option>)}
+                      </select><ChevronDown size={15} /></span></label>
+                    : <label>Data<span className="input-shell"><CalendarDays size={17} /><input type="date" value={subscriptionBookingDate} min={bookingBounds.min} max={bookingBounds.max} onChange={(event) => { setSubscriptionBookingDate(event.target.value); setSubscriptionBookingSlotStartsAt(""); }} required /></span></label>}
                   {subscriptionBooking.mode === "RESCHEDULE"
                     ? <label>Horário disponível<span className="select-input"><select value={subscriptionBookingSlotStartsAt} onChange={(event) => setSubscriptionBookingSlotStartsAt(event.target.value)} disabled={subscriptionBookingAvailability.loading || subscriptionBookingAvailability.failed || subscriptionBookingSlots.length === 0} required><option value="">{subscriptionBookingAvailability.loading ? "Consultando horários…" : subscriptionBookingAvailability.failed ? "Não foi possível consultar" : subscriptionBookingSlots.length ? "Selecione um horário" : "Nenhum horário livre"}</option>{subscriptionBookingSlots.map((slot) => <option key={slot.starts_at} value={slot.starts_at}>{localDateTimeInputs(new Date(slot.starts_at), timezone).time}–{localDateTimeInputs(new Date(slot.ends_at), timezone).time}</option>)}</select><ChevronDown size={15} /></span></label>
                     : <label>Horário<span className="input-shell"><Clock3 size={17} /><input type="time" value={subscriptionBookingTime} onChange={(event) => setSubscriptionBookingTime(event.target.value)} step={15 * 60} required /></span></label>}
@@ -3500,11 +3697,13 @@ export function CustomersManager({
                   ? <p className={styles.subscriptionBookingHint}>Escolha horário livre na escala do profissional. Reagendamento permitido entre 2 semanas antes e 2 semanas depois da data original.</p>
                   : <p className={styles.subscriptionBookingHint}>O cliente e o serviço pertencem ao plano e não podem ser alterados.</p>}
                 {subscriptionBooking.mode === "RESCHEDULE" && !bookingHasFutureDateInWindow && <p className={styles.subscriptionBookingHint} role="alert">Não há datas futuras dentro do limite de 2 semanas da data original da sessão.</p>}
+                {subscriptionBooking.mode === "RESCHEDULE" && subscriptionRescheduleDateAvailability.failed && subscriptionRescheduleDateAvailabilityMatches && <p className={styles.subscriptionBookingHint} role="alert">Não foi possível consultar os dias disponíveis. Altere o profissional e tente novamente.</p>}
+                {subscriptionBooking.mode === "RESCHEDULE" && subscriptionRescheduleDateAvailabilityMatches && !subscriptionRescheduleDatesLoading && !subscriptionRescheduleDateAvailability.failed && availableSubscriptionRescheduleDates.length === 0 && bookingHasFutureDateInWindow && <p className={styles.subscriptionBookingHint}>Nenhum dia com horário livre dentro do limite de reagendamento. Verifique escala e serviços do profissional.</p>}
                 {subscriptionBooking.mode === "RESCHEDULE" && subscriptionBookingAvailability.failed && subscriptionBookingAvailabilityMatches && <p className={styles.subscriptionBookingHint} role="alert">Não foi possível consultar disponibilidade. Altere a data ou o profissional e tente novamente.</p>}
                 {subscriptionBooking.mode === "RESCHEDULE" && !subscriptionBookingAvailability.loading && !subscriptionBookingAvailability.failed && subscriptionBookingAvailabilityMatches && subscriptionBookingSlots.length === 0 && <p className={styles.subscriptionBookingHint}>Nenhum horário livre nesta data. Verifique escala, bloqueios e atendimentos já marcados.</p>}
                 {subscriptionBooking.mode === "BOOK" && <label>Motivo de exceção por parcela vencida (apenas se necessário)<span className="input-shell"><textarea value={subscriptionOverdueReason} onChange={(event) => setSubscriptionOverdueReason(event.target.value)} minLength={5} maxLength={1000} placeholder="Informe o motivo para liberar este agendamento" /></span></label>}
               </div>
-              <div className="form-modal__footer"><button type="button" className="button button--ghost" onClick={() => setSubscriptionBooking(null)}>Cancelar</button><button type="submit" className="button button--dark" disabled={subscriptionBooking.mode === "RESCHEDULE" && (!subscriptionBookingSlotStartsAt || !subscriptionBookingAvailabilityMatches || subscriptionBookingAvailability.loading || subscriptionBookingAvailability.failed)}><Check size={17} /> {subscriptionBooking.mode === "RESCHEDULE" ? "Confirmar reagendamento" : "Agendar sessão"}</button></div>
+              <div className="form-modal__footer"><button type="button" className="button button--ghost" onClick={() => setSubscriptionBooking(null)}>Cancelar</button><button type="submit" className="button button--dark" disabled={subscriptionBooking.mode === "RESCHEDULE" && (!subscriptionBookingSlotStartsAt || !subscriptionBookingAvailabilityMatches || subscriptionBookingAvailability.loading || subscriptionBookingAvailability.failed || !subscriptionRescheduleDateAvailabilityMatches || subscriptionRescheduleDatesLoading || subscriptionRescheduleDateAvailability.failed || !availableSubscriptionRescheduleDates.includes(subscriptionBookingDate))}><Check size={17} /> {subscriptionBooking.mode === "RESCHEDULE" ? "Confirmar reagendamento" : "Agendar sessão"}</button></div>
             </form>
           </div>;
         })()}
