@@ -150,12 +150,19 @@ export async function runWhatsAppRuntime(
   if (scope !== "events") {
     await deps.rpc("whatsapp_runtime_schedule", { p_limit: 500 });
   }
-  const events = scope === "jobs"
-    ? []
-    : await deps.rpc<Event[]>("whatsapp_runtime_claim_events", {
-      p_worker: workerId,
-      p_limit: 2,
-    });
+  let events: Event[] = [];
+  if (scope !== "jobs") {
+    try {
+      events = await deps.rpc<Event[]>("whatsapp_runtime_claim_events", {
+        p_worker: workerId,
+        p_limit: 2,
+      });
+    } catch {
+      // The event is durably queued; a later runtime tick can retry the claim.
+      // Keep outbound dispatch available while surfacing the claim failure.
+      deps.report("WHATSAPP_EVENT_CLAIM_FAILED");
+    }
+  }
   for (const event of events) {
     try {
       if (event.payload.media) await ingestImage(event, deps);
