@@ -2903,7 +2903,7 @@ export function CustomersManager({
                     const historySubscriptions = subscriptions.filter((subscription) => {
                       if (subscription.customer_id !== historyCustomer.id) return false;
                       if (historySubscriptionFilter === "CANCELED") return subscription.status === "CANCELED";
-                      if (historySubscriptionFilter === "ACTIVE") return subscription.status !== "CANCELED";
+                      if (historySubscriptionFilter === "ACTIVE") return subscription.status === "ACTIVE";
                       return true;
                     });
                     return (
