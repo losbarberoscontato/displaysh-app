@@ -64,10 +64,14 @@ export function clientAuthDestination(input: {
   if (destination === "/cliente/agendar") {
     const barberId = nextUrl.searchParams.get("barbeiro");
     const startsAt = nextUrl.searchParams.get("horario");
+    const subscriptionSession = normalizeBookingPublicId(nextUrl.searchParams.get("subscriptionSession"));
+    const subscriptionBundleSession = normalizeBookingPublicId(nextUrl.searchParams.get("subscriptionBundleSession"));
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(barberId ?? "")) {
       params.set("barbeiro", barberId!);
     }
     if (startsAt && !Number.isNaN(new Date(startsAt).getTime())) params.set("horario", startsAt);
+    if (subscriptionSession) params.set("subscriptionSession", subscriptionSession);
+    if (subscriptionBundleSession) params.set("subscriptionBundleSession", subscriptionBundleSession);
   }
   const query = params.toString();
   return query ? `${destination}?${query}` : destination;

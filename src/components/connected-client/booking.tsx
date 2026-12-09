@@ -909,6 +909,13 @@ function BookingContent() {
         ? "Selecione a data e um horário ainda disponível."
         : "Confira os dados e confirme. O pagamento será feito no atendimento.";
   const exitHref = `/cliente?barbearia=${encodeURIComponent(tenantSlug)}`;
+  const bookingReturnParams = new URLSearchParams({ barbearia: tenantSlug });
+  if (subscriptionSessionId) bookingReturnParams.set("subscriptionSession", subscriptionSessionId);
+  if (subscriptionBundleSessionId) bookingReturnParams.set("subscriptionBundleSession", subscriptionBundleSessionId);
+  if (barberId) bookingReturnParams.set("barbeiro", barberId);
+  if (startsAt) bookingReturnParams.set("horario", startsAt);
+  const bookingAuthNext = `/cliente/agendar?${bookingReturnParams.toString()}`;
+  const bookingAuthHref = `/cliente/entrar?${new URLSearchParams({ barbearia: tenantSlug, next: bookingAuthNext }).toString()}`;
 
   return (
     <dialog
@@ -1205,7 +1212,7 @@ function BookingContent() {
       {offerDialogChoice && <div className={styles.offerDialogLayer} role="presentation"><button className={styles.offerDialogBackdrop} type="button" aria-label="Fechar seleção de ofertas" onClick={() => { setOfferDialogChoiceId(""); setPendingOfferId(""); setChoiceId(""); setSelectedOfferId(""); }} /><section className={styles.offerDialog} role="dialog" aria-modal="true" aria-labelledby="service-offer-title"><span className={styles.choiceKind}>Escolha da oferta</span><h2 id="service-offer-title">{offerDialogChoice.name}</h2><p>Selecione a opção que deseja agendar.</p><div className={styles.offerDialogOptions}>{offerDialogChoice.offers?.map((offer, index) => <label key={offer.id} className={pendingOfferId === offer.id ? styles.offerDialogOptionSelected : styles.offerDialogOption}><input type="radio" name="service-offer" value={offer.id} checked={pendingOfferId === offer.id} onChange={() => setPendingOfferId(offer.id)} /><span><strong>{offer.name?.trim() || `Oferta ${index + 1}`}</strong><small>{offer.description || "Detalhes desta oferta"}</small><em>{offer.durationMinutes} min <b>{formatMoney(offer.priceCents, organization.currency)}</b></em></span></label>)}</div><footer><button type="button" className={styles.secondaryButton} onClick={() => { setOfferDialogChoiceId(""); setPendingOfferId(""); setChoiceId(""); setSelectedOfferId(""); }}>Voltar</button><button type="button" className={styles.primaryButton} disabled={!pendingOfferId} onClick={() => { setSelectedOfferId(pendingOfferId); setOfferDialogChoiceId(""); setPendingOfferId(""); }}>Escolher oferta</button></footer></section></div>}
 
       <footer className={`${styles.bookingDialogFooter} ${step === 1 && choice ? styles.bookingDialogFooterSelected : ""}`}>
-        <span>{choice && <><small>{choice.name}</small><strong>{formatMoney(choice.priceCents, organization.currency)}</strong></>}</span>
+        <span>{choice && <><small>{choice.name}</small>{!isSubscriptionBooking && <strong>{formatMoney(choice.priceCents, organization.currency)}</strong>}</>}</span>
         <div>
           {step === 1 && !choice ? (
             <Link href={exitHref} className={styles.secondaryButton}>Cancelar</Link>
@@ -1218,7 +1225,9 @@ function BookingContent() {
             ) : null
           ) : user ? (
             <button type="button" className={styles.primaryButton} disabled={busy || !accepted} onClick={() => void confirmBooking()}>{busy ? <><LoaderCircle className={styles.spin} /> Processando…</> : "Confirmar agendamento"}</button>
-          ) : null}
+          ) : (
+            <Link href={bookingAuthHref} className={styles.primaryButton}>Entrar para agendar</Link>
+          )}
         </div>
       </footer>
       {externalLinkUrl && <InternalLinkModal url={externalLinkUrl} title={choice?.name ?? "Informações do serviço"} withinBooking onClose={() => setExternalLinkUrl(null)} />}

@@ -71,6 +71,15 @@ describe("clientAuthDestination", () => {
     );
   });
 
+  it("preserves subscription session context through client authentication", () => {
+    expect(clientAuthDestination({
+      next: "/cliente/agendar?subscriptionSession=00000000-0000-4000-8000-000000000003&subscriptionBundleSession=00000000-0000-4000-8000-000000000004&barbeiro=00000000-0000-4000-8000-000000000002&horario=2026-08-11T13%3A15%3A00.000Z",
+      slug: "barbearia-real",
+    })).toBe(
+      "/cliente/agendar?barbearia=barbearia-real&barbeiro=00000000-0000-4000-8000-000000000002&horario=2026-08-11T13%3A15%3A00.000Z&subscriptionSession=00000000-0000-4000-8000-000000000003&subscriptionBundleSession=00000000-0000-4000-8000-000000000004",
+    );
+  });
+
   it("routes Google first access through required client completion", () => {
     expect(clientOAuthCompletionDestination({
       next: "/cliente/reservas",
