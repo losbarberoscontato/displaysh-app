@@ -866,6 +866,7 @@ describe("cliente conectado", () => {
     expect(screen.getByText("Resumo do agendamento")).toBeInTheDocument();
     expect(screen.getAllByText("Diego").length).toBeGreaterThan(0);
     expect(screen.getByRole("list", { name: "Etapa 4 de 4" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirmar agendamento" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("timer")).toHaveTextContent(/Horário protegido por 0[23]:\d{2}/u));
     expect(window.sessionStorage.getItem(
       "los-barberos:booking-hold:barbearia-real:user-1:customer-1",

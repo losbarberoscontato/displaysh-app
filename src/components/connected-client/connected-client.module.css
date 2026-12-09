@@ -816,7 +816,7 @@
   .requestList article { grid-template-columns: 1fr auto; padding: 7px 0; }
   .requestList small { grid-column: 1 / -1; }
   .bookingDialog {
-    inset: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
+    inset: max(8px, env(safe-area-inset-top)) 8px calc(122px + env(safe-area-inset-bottom));
     width: auto;
     height: auto;
     max-width: none;
