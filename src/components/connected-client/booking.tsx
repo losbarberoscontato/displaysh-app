@@ -322,11 +322,15 @@ function BookingContent() {
   }, [customer, slug, user]);
 
   useEffect(() => {
-    if (!supabase || !context || !customer) return;
     const query = new URLSearchParams(window.location.search);
     const bundleSessionId = query.get("subscriptionBundleSession");
     const sessionId = query.get("subscriptionSession");
     if (!bundleSessionId && !sessionId) return;
+    queueMicrotask(() => {
+      setSubscriptionBundleSessionId(bundleSessionId);
+      setSubscriptionSessionId(sessionId);
+    });
+    if (!supabase || !context || !customer) return;
     let active = true;
     if (bundleSessionId) {
       void Promise.resolve(supabase.rpc("get_customer_subscription_bundle_booking_context", {
@@ -1212,7 +1216,7 @@ function BookingContent() {
       {offerDialogChoice && <div className={styles.offerDialogLayer} role="presentation"><button className={styles.offerDialogBackdrop} type="button" aria-label="Fechar seleção de ofertas" onClick={() => { setOfferDialogChoiceId(""); setPendingOfferId(""); setChoiceId(""); setSelectedOfferId(""); }} /><section className={styles.offerDialog} role="dialog" aria-modal="true" aria-labelledby="service-offer-title"><span className={styles.choiceKind}>Escolha da oferta</span><h2 id="service-offer-title">{offerDialogChoice.name}</h2><p>Selecione a opção que deseja agendar.</p><div className={styles.offerDialogOptions}>{offerDialogChoice.offers?.map((offer, index) => <label key={offer.id} className={pendingOfferId === offer.id ? styles.offerDialogOptionSelected : styles.offerDialogOption}><input type="radio" name="service-offer" value={offer.id} checked={pendingOfferId === offer.id} onChange={() => setPendingOfferId(offer.id)} /><span><strong>{offer.name?.trim() || `Oferta ${index + 1}`}</strong><small>{offer.description || "Detalhes desta oferta"}</small><em>{offer.durationMinutes} min <b>{formatMoney(offer.priceCents, organization.currency)}</b></em></span></label>)}</div><footer><button type="button" className={styles.secondaryButton} onClick={() => { setOfferDialogChoiceId(""); setPendingOfferId(""); setChoiceId(""); setSelectedOfferId(""); }}>Voltar</button><button type="button" className={styles.primaryButton} disabled={!pendingOfferId} onClick={() => { setSelectedOfferId(pendingOfferId); setOfferDialogChoiceId(""); setPendingOfferId(""); }}>Escolher oferta</button></footer></section></div>}
 
       <footer className={`${styles.bookingDialogFooter} ${step === 1 && choice ? styles.bookingDialogFooterSelected : ""}`}>
-        <span>{choice && <><small>{choice.name}</small>{!isSubscriptionBooking && <strong>{formatMoney(choice.priceCents, organization.currency)}</strong>}</>}</span>
+        <span>{choice && <><small>{choice.name}</small>{!subscriptionSessionId && !subscriptionBundleSessionId && <strong>{formatMoney(choice.priceCents, organization.currency)}</strong>}</>}</span>
         <div>
           {step === 1 && !choice ? (
             <Link href={exitHref} className={styles.secondaryButton}>Cancelar</Link>
