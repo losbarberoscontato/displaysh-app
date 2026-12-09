@@ -69,6 +69,7 @@ type Props = Omit<
   > & { subscriptionPlans?: unknown[] };
 type CustomerFilter = "ACTIVE" | "INACTIVE";
 type SubscriptionFilter = "ALL" | SubscriptionDisplayStatus;
+type HistorySubscriptionFilter = "ALL" | "ACTIVE" | "CANCELED";
 type CustomerAddressDraft = { street: string; number: string; complement: string; district: string; city: string; state: string; postal_code: string };
 const emptyCustomerAddress = (): CustomerAddressDraft => ({ street: "", number: "", complement: "", district: "", city: "", state: "", postal_code: "" });
 type BundleSessionEditor = {
@@ -424,6 +425,8 @@ export function CustomersManager({
   const [historyTab, setHistoryTab] = useState<
     "APPOINTMENTS" | "SUBSCRIPTIONS"
   >("APPOINTMENTS");
+  const [historySubscriptionFilter, setHistorySubscriptionFilter] =
+    useState<HistorySubscriptionFilter>("ALL");
   const [customerFilter, setCustomerFilter] =
     useState<CustomerFilter>("ACTIVE");
   const [subscriptionFilter, setSubscriptionFilter] =
@@ -2661,6 +2664,7 @@ export function CustomersManager({
                     onClick={() => {
                       setHistoryCustomer(customer);
                       setHistoryTab("APPOINTMENTS");
+                      setHistorySubscriptionFilter("ALL");
                     }}
                   >
                     Agendamentos e Assinaturas
@@ -2896,22 +2900,32 @@ export function CustomersManager({
                   ))}
                 {historyTab === "SUBSCRIPTIONS" &&
                   (() => {
-                    const active = subscriptions.filter(
-                      (subscription) =>
-                        subscription.customer_id === historyCustomer.id,
-                    );
+                    const historySubscriptions = subscriptions.filter((subscription) => {
+                      if (subscription.customer_id !== historyCustomer.id) return false;
+                      if (historySubscriptionFilter === "CANCELED") return subscription.status === "CANCELED";
+                      if (historySubscriptionFilter === "ACTIVE") return subscription.status !== "CANCELED";
+                      return true;
+                    });
                     return (
                       <div className={styles.stack}>
-                        {subscriptionModuleEnabled && subscriptionBundlePlans.length > 0 && <div className={styles.toolbarGroup}>
-                          <button type="button" className={styles.button} onClick={() => openBundleOffer(historyCustomer.id)}>Nova Assinatura</button>
-                        </div>}
-                        {active.length === 0 ? (
-                          <EmptyState title="Sem assinaturas">
-                            Este cliente não possui assinaturas ativas, pendentes ou arquivadas.
+                        <div className={styles.toolbarGroup}>
+                          <label className={styles.historySubscriptionFilter}>
+                            <span>Planos</span>
+                            <select aria-label="Filtrar planos por situação" className={styles.packageFilterSelect} value={historySubscriptionFilter} onChange={(event) => setHistorySubscriptionFilter(event.target.value as HistorySubscriptionFilter)}>
+                              <option value="ALL">Todos os planos</option>
+                              <option value="ACTIVE">Ativos</option>
+                              <option value="CANCELED">Inativos (cancelados)</option>
+                            </select>
+                          </label>
+                          {subscriptionModuleEnabled && subscriptionBundlePlans.length > 0 && <button type="button" className={styles.button} onClick={() => openBundleOffer(historyCustomer.id)}>Nova Assinatura</button>}
+                        </div>
+                        {historySubscriptions.length === 0 ? (
+                          <EmptyState title={historySubscriptionFilter === "CANCELED" ? "Sem planos cancelados" : historySubscriptionFilter === "ACTIVE" ? "Sem planos ativos" : "Sem assinaturas"}>
+                            {historySubscriptionFilter === "CANCELED" ? "Este cliente não possui planos cancelados." : historySubscriptionFilter === "ACTIVE" ? "Este cliente não possui planos ativos." : "Este cliente ainda não possui assinaturas."}
                           </EmptyState>
                         ) : (
                           <div className={styles.list}>
-                            {active.map((subscription) => {
+                            {historySubscriptions.map((subscription) => {
                               const plan = subscription.plan as {
                                 name?: string;
                                 description?: string | null;

@@ -167,6 +167,8 @@
 .cashHeaderAction { text-align: right; }
 .cashRow { padding: .8rem; border: 1px solid #edf0eb; border-radius: 13px; }
 .cashRow:hover { background: #fafbf9; }
+.cashRowOverdue { border-color: #d84a45; background: #fde4e2; color: #862b27; }
+.cashRowOverdue:hover { background: #fbd8d5; }
 .cashAccountCell { display: grid; gap: .2rem; min-width: 0; }
 .cashAccountCell small { color: #79817a; font-size: .72rem; line-height: 1.25; }
 .reconciliationStatus { display: grid; justify-items: start; gap: .3rem; }
@@ -198,8 +200,9 @@
 .fixedScheduleSlot small { color: var(--muted, #6d6258); }
 .catalogServiceRow { grid-template-columns: minmax(150px, 1.4fr) repeat(3, minmax(90px, 1fr)) auto; }
 .row:hover { background: #fafbf9; }
-.rowOverdue { border-color: #e7aaa4; background: #fff4f2; color: #8f2e28; }
-.rowOverdue:hover { background: #ffefed; }
+.rowOverdue { border-color: #d84a45; background: #fde4e2; color: #862b27; }
+.rowOverdue:hover { background: #fbd8d5; }
+.historySubscriptionFilter { display: inline-flex; align-items: center; gap: .5rem; color: #69716b; font-size: .8rem; font-weight: 750; }
 .subscriptionSummaryRow { grid-template-columns: minmax(180px, 1.35fr) minmax(130px, .75fr) minmax(220px, 1.25fr) auto auto; }
 .subscriptionLink { width: fit-content; padding: 0; border: 0; background: transparent; color: #1f5b4b; font: inherit; font-weight: 850; text-align: left; text-decoration: underline; text-decoration-color: #9bc5b4; text-underline-offset: .2em; cursor: pointer; }
 .subscriptionLink:hover { color: #123f35; text-decoration-color: #315f51; }
