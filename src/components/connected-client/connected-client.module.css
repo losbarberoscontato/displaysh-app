@@ -233,6 +233,8 @@
 .pageHeading > p { max-width: 650px; margin-top: 10px; color: #4f5c55; font-size: 15px; font-weight: 500; line-height: 1.55; }
 
 .bookingDialog {
+  position: fixed;
+  z-index: 60;
   width: min(760px, calc(100vw - 48px));
   height: min(820px, calc(100dvh - 48px));
   max-width: none;
