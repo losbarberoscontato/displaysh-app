@@ -34,11 +34,26 @@ function assertData<T>(data: T | null, error: DatabaseError, fallback: string): 
 
 export type BookingErrorKind = "CONFLICT" | "EXPIRED" | "ACTIVE_IN_ANOTHER_TAB" | "OUTSIDE_SCHEDULE" | null;
 
+function databaseErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "message" in error) {
+    return typeof error.message === "string" ? error.message : "";
+  }
+  return "";
+}
+
+function databaseErrorCode(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error) {
+    return typeof error.code === "string" ? error.code : "";
+  }
+  return "";
+}
+
 export function bookingErrorKind(error: unknown): BookingErrorKind {
   if (isAppointmentOutsideCurrentSchedule(error)) return "OUTSIDE_SCHEDULE";
-  if (!(error instanceof Error)) return null;
-  const message = error.message.toLowerCase();
-  if (message.includes("requested slot is no longer available") || error.message.includes("23P01")) return "CONFLICT";
+  const message = databaseErrorMessage(error).toLowerCase();
+  const code = databaseErrorCode(error);
+  if (message.includes("requested slot is no longer available") || message.includes("requested subscription time is no longer available") || code === "23P01") return "CONFLICT";
   if (message.includes("hold expired") || message.includes("hold is not active")) return "EXPIRED";
   if (message.includes("customer already has an active booking hold")) return "ACTIVE_IN_ANOTHER_TAB";
   return null;
@@ -46,8 +61,8 @@ export function bookingErrorKind(error: unknown): BookingErrorKind {
 
 export function toClientError(error: unknown, fallback: string): string {
   if (isAppointmentOutsideCurrentSchedule(error)) return APPOINTMENT_SCHEDULE_CONFLICT_MESSAGE;
-  if (!(error instanceof Error)) return fallback;
-  const message = error.message.toLowerCase();
+  const message = databaseErrorMessage(error).toLowerCase();
+  if (!message) return fallback;
   if (bookingErrorKind(error) === "CONFLICT") {
     return "Este cliente ou dependente já tem um agendamento nesse período, ou o horário acabou de ficar indisponível. Escolha outro horário.";
   }
@@ -71,7 +86,7 @@ export function toClientError(error: unknown, fallback: string): string {
   if (message.includes("client account not found") || message.includes("query returned no rows")) {
     return "Complete seus dados de cliente antes de acessar este estabelecimento.";
   }
-  return error.message || fallback;
+  return fallback;
 }
 
 export async function getPublicBookingContext(
