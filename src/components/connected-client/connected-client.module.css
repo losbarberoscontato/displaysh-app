@@ -816,7 +816,7 @@
   .requestList article { grid-template-columns: 1fr auto; padding: 7px 0; }
   .requestList small { grid-column: 1 / -1; }
   .bookingDialog {
-    inset: max(8px, env(safe-area-inset-top)) 8px calc(122px + env(safe-area-inset-bottom));
+    inset: max(8px, env(safe-area-inset-top)) 8px calc(50px + env(safe-area-inset-bottom));
     width: auto;
     height: auto;
     max-width: none;
@@ -962,7 +962,7 @@
   .internalLinkWindow { width: 100%; height: 100%; border-radius: 13px; }
   .internalLinkHeader { min-height: 50px; padding: 5px 8px 5px 13px; }
   .internalLinkClose { width: 38px; height: 38px; }
-  .bookingDialog.bookingDialogExternalLink { top: 8px; bottom: calc(122px + env(safe-area-inset-bottom)); max-height: none; height: auto; }
+  .bookingDialog.bookingDialogExternalLink { top: 8px; bottom: calc(50px + env(safe-area-inset-bottom)); max-height: none; height: auto; }
   .bookingDialogFooterSelected { grid-template-columns: minmax(0, 1fr) auto; min-height: 72px; gap: 12px; padding: 8px 14px max(8px, env(safe-area-inset-bottom)); }
   .bookingDialogFooterSelected > span { align-items: flex-start; }
   .bookingDialogFooterSelected > div { display: flex; }
