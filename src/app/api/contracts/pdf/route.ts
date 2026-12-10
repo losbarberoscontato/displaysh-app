@@ -78,24 +78,30 @@ function renderLegacyItems(body: string, values: ContractValues): RenderedItem[]
   const contractNumber = values.contract_number?.trim();
   let customerLabeled = false;
   let organizationLabeled = false;
-  return body.split(/\n\n+/u).map((rawText) => rawText.trim()).filter(Boolean).flatMap((rawText) => {
+  const rendered: RenderedItem[] = [];
+  for (const block of body.split(/\n\n+/u).map((rawText) => rawText.trim()).filter(Boolean)) {
+    const rawText = block;
     const numberDate = rawText.match(/^(.+?)\s*(?:\/|·|-)\s*\d{1,2}\/\d{1,2}\/\d{4}$/u);
-    if (numberDate && (!contractNumber || numberDate[1].trim() === contractNumber)) return [];
+    if (numberDate && (!contractNumber || numberDate[1].trim() === contractNumber)) continue;
     if (values.contract_date && rawText === values.contract_date) {
-      return [{ kind: "DATE" as const, text: formatContractLocationDate(values.contract_date, values.organization_address_city) ?? rawText }];
+      rendered.push({ kind: "DATE", text: formatContractLocationDate(values.contract_date, values.organization_address_city) || rawText });
+      continue;
     }
     if (customerName && !customerLabeled && rawText.includes(customerName) && !/assinatura/iu.test(rawText) && !/^\s*CONTRATANTE\s*:/iu.test(rawText)) {
       customerLabeled = true;
-      return [{ kind: "PARTY" as const, text: `CONTRATANTE: ${rawText}` }];
+      rendered.push({ kind: "PARTY", text: `CONTRATANTE: ${rawText}` });
+      continue;
     }
     if (organizationName && !organizationLabeled && rawText.includes(organizationName) && !/assinatura/iu.test(rawText) && !/^\s*CONTRATAD[AO]\s*:/iu.test(rawText)) {
       organizationLabeled = true;
-      return [{ kind: "PARTY" as const, text: `CONTRATADO: ${rawText}` }];
+      rendered.push({ kind: "PARTY", text: `CONTRATADO: ${rawText}` });
+      continue;
     }
-    if (/^\s*(?:§\s*\d|PARÁGRAFO\s+\d)/iu.test(rawText)) return [{ kind: "PARAGRAPH" as const, text: rawText }];
-    if (/^\s*CLÁUSULA\s+\d/iu.test(rawText)) return [{ kind: "CLAUSE" as const, text: rawText }];
-    return [{ kind: "TEXT" as const, text: rawText }];
-  });
+    if (/^\s*(?:§\s*\d|PARÁGRAFO\s+\d)/iu.test(rawText)) rendered.push({ kind: "PARAGRAPH", text: rawText });
+    else if (/^\s*CLÁUSULA\s+\d/iu.test(rawText)) rendered.push({ kind: "CLAUSE", text: rawText });
+    else rendered.push({ kind: "TEXT", text: rawText });
+  }
+  return rendered;
 }
 
 function isContractData(value: unknown): value is {
