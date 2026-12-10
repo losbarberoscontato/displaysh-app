@@ -1326,9 +1326,10 @@
   .agenda-column:last-of-type { border-right: 0; }
   .agenda-event { position: absolute; z-index: 2; right: 6px; left: 6px; box-sizing: border-box; min-width: 0; display: grid; grid-template-columns: minmax(38px,53px) minmax(0, 1fr); align-items: center; column-gap: 9px; overflow: hidden; padding: 8px 10px; border: 1px solid #c8ded4; border-radius: 8px; background: #e8f1ed; text-align: left; box-shadow: 0 2px 5px rgba(24,55,46,.05); }
   .agenda-event--short { grid-template-columns: minmax(38px,46px) minmax(0,1fr); column-gap: 5px; padding: 3px 7px; }
-  .agenda-event--short .agenda-event__time { align-self: start; place-content: start; }
-  .agenda-event--short .agenda-event__details { gap: 0; transform: translateY(-1.5px); }
+  .agenda-event--short .agenda-event__time { align-self: stretch; place-content: center start; line-height: 1.1; }
+  .agenda-event--short .agenda-event__details { gap: 0; transform: none; }
   .agenda-event--short .agenda-event__details i { display: block; flex: 0 0 auto; white-space: nowrap; }
+  .agenda-event--short .agenda-event__origin { min-width: 23px; min-height: 15px; padding: 0 4px; border-radius: 4px; font-size: 10px; line-height: 1; }
   .agenda-event--compact { column-gap: 6px; padding: 1px 7px; }
   .agenda-event--compact .agenda-event__time { align-self: start; place-content: start; font-size: 10px; line-height: 1.1; }
   .agenda-event--compact .agenda-event__details { align-self: center; place-content: center start; }
@@ -1356,7 +1357,7 @@
   .agenda-event small { max-width: 100%; overflow: hidden; color: var(--ink-2); font-size: 13px; line-height: 1.35; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
   .agenda-event i, .agenda-event em { color: var(--success); font-size: 12px; line-height: 1.25; font-style: normal; font-weight: 850; }
   .agenda-event--short strong { font-size: 14px; line-height: 1.1; }
-  .agenda-event--short small { font-size: 12px; line-height: 1.2; font-weight: 600; }
+  .agenda-event--short small { font-size: 12px; line-height: 1.1; font-weight: 600; }
   .agenda-status--scheduled { border-color: #c8ded4; background: #e8f1ed; }
   .agenda-status--cancelled-on-time { border-color: #ead6b7; background: #fbf1e1; }
   .agenda-status--cancelled-after-deadline { border-color: #efc6be; background: #fcedea; }
