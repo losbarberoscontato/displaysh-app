@@ -53,7 +53,7 @@ function renderItems(items: ContractItem[], values: ContractValues, settings: Pa
 
 function isContractData(value: unknown): value is {
   organization_id: string; organization_name: string; logo_path: string | null; timezone: string;
-  body: string; template_name: string; items: ContractItem[]; settings: Partial<ContractSettings>;
+  contract_number: number | string | null; body: string; template_name: string; items: ContractItem[]; settings: Partial<ContractSettings>;
   values: ContractValues; accepted_at: string | null;
 } {
   return Boolean(value && typeof value === "object" && "organization_id" in value && "body" in value);
@@ -75,6 +75,7 @@ export async function GET(request: Request) {
   let items: ContractItem[] = [];
   let settings: Partial<ContractSettings> = {};
   let values: ContractValues = {};
+  let contractNumber: string | null = null;
   let acceptedAt: string | null = null;
   let organizationData: { name: string; logo_path: string | null; timezone: string } | null = null;
   if (templateId) {
@@ -95,6 +96,7 @@ export async function GET(request: Request) {
     items = version.data.items as ContractItem[];
     settings = version.data.settings as ContractSettings;
     values = (last?.data?.values_snapshot ?? {}) as ContractValues;
+    contractNumber = values.contract_number?.trim() || null;
     body = renderItems(items, values, settings).map((item) => item.text).join("\n\n");
     organizationId = context.organizationId;
   } else {
@@ -105,6 +107,7 @@ export async function GET(request: Request) {
     items = data.items ?? [];
     settings = data.settings ?? {};
     values = data.values ?? {};
+    contractNumber = data.contract_number == null ? values.contract_number?.trim() || null : String(data.contract_number);
     acceptedAt = data.accepted_at;
     organizationData = { name: data.organization_name, logo_path: data.logo_path, timezone: data.timezone };
   }
@@ -149,12 +152,28 @@ export async function GET(request: Request) {
       const scale = Math.min(48 / embeddedLogo.width, 48 / embeddedLogo.height, 1);
       const width = embeddedLogo.width * scale;
       const height = embeddedLogo.height * scale;
-      target.drawImage(embeddedLogo, { x: left, y: pageHeight - 52 - height, width, height });
+      target.drawImage(embeddedLogo, { x: left, y: pageHeight - 74 - height / 2, width, height });
     }
     if (settings.show_name !== false) {
-      const nameX = embeddedLogo ? left + 62 : left;
-      target.drawText(orgData.name, { x: nameX, y: pageHeight - 62, size: 14, font: bold, color: rgb(.13, .20, .18) });
-      target.drawText("Documento contratual", { x: nameX, y: pageHeight - 79, size: 8, font: normal, color: rgb(.40, .45, .42) });
+      const textLeft = embeddedLogo ? left + 62 : left;
+      const textWidth = pageWidth - right - textLeft;
+      const organizationNameWidth = bold.widthOfTextAtSize(orgData.name, 14);
+      const subtitle = `Contrato Nº ${contractNumber ?? "—"}`;
+      const subtitleWidth = normal.widthOfTextAtSize(subtitle, 9);
+      target.drawText(orgData.name, {
+        x: textLeft + Math.max(0, (textWidth - organizationNameWidth) / 2),
+        y: pageHeight - 64,
+        size: 14,
+        font: bold,
+        color: rgb(.13, .20, .18),
+      });
+      target.drawText(subtitle, {
+        x: textLeft + Math.max(0, (textWidth - subtitleWidth) / 2),
+        y: pageHeight - 82,
+        size: 9,
+        font: normal,
+        color: rgb(.40, .45, .42),
+      });
     }
     target.drawLine({ start: { x: left, y: pageHeight - 101 }, end: { x: pageWidth - right, y: pageHeight - 101 }, thickness: .8, color: rgb(.76, .78, .75) });
     y = pageHeight - 126;
