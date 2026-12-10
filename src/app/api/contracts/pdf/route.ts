@@ -41,6 +41,16 @@ function formatContractLocationDate(dateValue: string | null | undefined, cityVa
   return city && date ? `${city}, ${date}` : city || date;
 }
 
+function formatCnpj(value: string | null | undefined) {
+  const digits = value?.replace(/\D/gu, "") ?? "";
+  if (digits.length !== 14) return value?.trim() ?? "";
+  return digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/u, "$1.$2.$3/$4-$5");
+}
+
+function isContractNumberDateLine(text: string) {
+  return /^(?:contrato\s*(?:n[º°o.]\s*)?)?\d+\s*(?:\/|·|-)\s*\d{1,2}\/\d{1,2}\/\d{4}$/iu.test(text.trim());
+}
+
 function withPartyLabel(text: string, sourceText: string) {
   const isCustomer = /customer_/iu.test(sourceText) || /^\s*CONTRATANTE\s*:/iu.test(text);
   const isOrganization = /organization_/iu.test(sourceText) || /^\s*CONTRATAD[AO]\s*:/iu.test(text);
@@ -55,6 +65,7 @@ function renderItems(items: ContractItem[], values: ContractValues, settings: Pa
   let paragraphNumber = 0;
   return items.map((item) => {
     let text = item.text.replace(/\{\{([a-z_]+)\}\}/gu, (_match, key: string) => values[key] || `[INFORMAR ${key}]`);
+    const dateOnlyItem = item.kind === "DATE" || item.text.trim() === "{{contract_date}}" || item.text.trim() === values.contract_date;
     if (item.kind === "CLAUSE") {
       clauseNumber += 1;
       paragraphNumber = 0;
@@ -66,9 +77,12 @@ function renderItems(items: ContractItem[], values: ContractValues, settings: Pa
           : `§ ${paragraphNumber}º — `;
       text = `${prefix}${text}`;
     } else if (item.kind === "IMAGE") text = `[Imagem: ${text}]`;
-    else if (item.kind === "PARTY") text = withPartyLabel(text, item.text);
-    else if (item.kind === "DATE") text = formatContractLocationDate(values.contract_date, values.organization_address_city) || text;
-    return { kind: item.kind, text, ...(item.asset_path ? { asset_path: item.asset_path } : {}) };
+    else if (item.kind === "PARTY" || (/customer_name/iu.test(item.text) && /customer_(?:cpf|email|address)/iu.test(item.text))) text = withPartyLabel(text, item.text);
+    else if (/organization_name/iu.test(item.text) && /organization_(?:cnpj|address)/iu.test(item.text)) text = withPartyLabel(text, item.text);
+    if (dateOnlyItem) text = formatContractLocationDate(values.contract_date, values.organization_address_city) || text;
+    const kind = dateOnlyItem ? "DATE"
+      : item.kind === "SIGNATURE" || /^\s*assinatura do (?:contratante|contratad[ao])\s*:/iu.test(text) ? "SIGNATURE" : item.kind;
+    return { kind, text, ...(item.asset_path ? { asset_path: item.asset_path } : {}) };
   });
 }
 
@@ -85,6 +99,10 @@ function renderLegacyItems(body: string, values: ContractValues): RenderedItem[]
     if (numberDate && (!contractNumber || numberDate[1].trim() === contractNumber)) continue;
     if (values.contract_date && rawText === values.contract_date) {
       rendered.push({ kind: "DATE", text: formatContractLocationDate(values.contract_date, values.organization_address_city) || rawText });
+      continue;
+    }
+    if (/^\s*assinatura do (?:contratante|contratad[ao])\s*:/iu.test(rawText)) {
+      rendered.push({ kind: "SIGNATURE", text: rawText });
       continue;
     }
     if (customerName && !customerLabeled && rawText.includes(customerName) && !/assinatura/iu.test(rawText) && !/^\s*CONTRATANTE\s*:/iu.test(rawText)) {
@@ -180,6 +198,7 @@ export async function GET(request: Request) {
   values.organization_address_city ??= organizationCity;
   values.organization_cnpj ??= orgData.cnpj;
   values.organization_name ??= orgData.name;
+  let customerSignerName = values.customer_name?.trim() || "";
 
   const pdf = await PDFDocument.create();
   const storage = supabase.storage;
@@ -244,7 +263,7 @@ export async function GET(request: Request) {
     page = pdf.addPage([pageWidth, pageHeight]);
     drawHeader(page);
   }
-  function drawBlock(text: string, options: { bold?: boolean; size?: number; gap?: number; centered?: boolean; indent?: number } = {}) {
+  function drawBlock(text: string, options: { bold?: boolean; size?: number; gap?: number; centered?: boolean; rightAligned?: boolean; indent?: number } = {}) {
     const font = options.bold ? bold : normal;
     const size = options.size ?? 10.5;
     const lineHeight = size * 1.48;
@@ -253,7 +272,8 @@ export async function GET(request: Request) {
     for (const line of splitLines(text, font, size, availableWidth)) {
       if (y < bottom + lineHeight) newPage();
       const lineWidth = font.widthOfTextAtSize(line, size);
-      const x = options.centered ? left + Math.max(0, (contentWidth - lineWidth) / 2) : left + indent;
+      const x = options.rightAligned ? left + contentWidth - lineWidth
+        : options.centered ? left + Math.max(0, (contentWidth - lineWidth) / 2) : left + indent;
       page.drawText(line, { x, y, size, font, color: rgb(.13, .15, .14) });
       y -= lineHeight;
     }
@@ -275,29 +295,68 @@ export async function GET(request: Request) {
     } catch { return false; }
   }
 
+  function drawSignatureBlock() {
+    if (y < bottom + 86) newPage();
+    const columnGap = 28;
+    const columnWidth = (contentWidth - columnGap) / 2;
+    const signatureWidth = Math.min(150, columnWidth - 24);
+    const signers = [
+      { name: orgData.name, role: "CONTRATADA", x: left },
+      { name: customerSignerName, role: "CONTRATANTE", x: left + columnWidth + columnGap },
+    ];
+    y -= 16;
+    signers.forEach((signer) => {
+      const startX = signer.x + (columnWidth - signatureWidth) / 2;
+      page.drawLine({ start: { x: startX, y }, end: { x: startX + signatureWidth, y }, thickness: .6, color: rgb(.42, .44, .42) });
+    });
+    y -= 15;
+    const signerLines = signers.map((signer) => splitLines(signer.name, bold, 9, columnWidth));
+    const nameLineCount = Math.max(1, ...signerLines.map((lines) => lines.length));
+    for (let lineIndex = 0; lineIndex < nameLineCount; lineIndex += 1) {
+      signers.forEach((signer, signerIndex) => {
+        const line = signerLines[signerIndex][lineIndex];
+        if (!line) return;
+        const width = bold.widthOfTextAtSize(line, 9);
+        page.drawText(line, { x: signer.x + (columnWidth - width) / 2, y, size: 9, font: bold, color: rgb(.13, .15, .14) });
+      });
+      y -= 11;
+    }
+    signers.forEach((signer) => {
+      const width = bold.widthOfTextAtSize(signer.role, 8);
+      page.drawText(signer.role, { x: signer.x + (columnWidth - width) / 2, y, size: 8, font: bold, color: rgb(.13, .15, .14) });
+    });
+    y -= 19;
+  }
+
   const renderedItems = items.length
-    ? renderItems(items, values, settings).filter((item) => item.kind !== "NUMBER")
+    ? renderItems(items, values, settings).filter((item) => item.kind !== "NUMBER" && !isContractNumberDateLine(item.text))
     : renderLegacyItems(body, values);
+  if (!customerSignerName) {
+    const signature = renderedItems.find((item) => item.kind === "SIGNATURE")?.text.match(/^\s*Assinatura do contratante\s*:\s*(.+)$/iu);
+    customerSignerName = signature?.[1]?.trim() || "";
+  }
+  let signaturesDrawn = false;
   for (const item of renderedItems) {
     if (item.kind === "IMAGE" && item.asset_path && await drawContractImage(item.asset_path)) continue;
     if (item.kind === "TITLE") drawBlock(item.text, { bold: true, size: 15, gap: 5, centered: true });
     else if (item.kind === "NUMBER") drawBlock(item.text, { bold: true, size: 10, gap: 13, centered: true });
+    else if (item.kind === "DATE") drawBlock(item.text, { size: 10.3, gap: 6, rightAligned: true });
     else if (item.kind === "PARTY") drawBlock(item.text, { bold: true, size: 10.3, gap: 5 });
     else if (item.kind === "CLAUSE") drawBlock(item.text, { bold: true, size: 10.3, gap: 6 });
     else if (item.kind === "PARAGRAPH") drawBlock(item.text, { size: 10.3, gap: 5, indent: 18 });
     else if (item.kind === "SIGNATURE") {
-      drawBlock(item.text, { size: 10, gap: 5 });
-      if (y < bottom + 70) newPage();
-      y -= 20;
-      page.drawLine({ start: { x: left + 12, y }, end: { x: left + contentWidth - 12, y }, thickness: .7, color: rgb(.42, .44, .42) });
-      y -= 16;
+      const customerSignature = item.text.match(/^\s*Assinatura do contratante\s*:\s*(.+)$/iu);
+      if (!customerSignerName && customerSignature?.[1]) customerSignerName = customerSignature[1].trim();
+      if (!signaturesDrawn) drawSignatureBlock();
+      signaturesDrawn = true;
     } else drawBlock(item.text, { size: 10.3, gap: 6 });
   }
+  if (!signaturesDrawn) drawSignatureBlock();
   if (acceptedAt) drawBlock(`Aceito em ${new Intl.DateTimeFormat("pt-BR", { dateStyle: "long", timeStyle: "short", timeZone: orgData.timezone }).format(new Date(acceptedAt))}.`, { bold: true, size: 9.5, gap: 0 });
 
   const pages = pdf.getPages();
   pages.forEach((sheet, index) => {
-    const footer = [orgData.name, orgData.cnpj?.trim()].filter(Boolean).join(" - ");
+    const footer = [orgData.name, formatCnpj(orgData.cnpj)].filter(Boolean).join(" - ");
     const footerWidth = normal.widthOfTextAtSize(footer, 8);
     sheet.drawText(footer, { x: left + Math.max(0, (contentWidth - footerWidth) / 2), y: 34, size: 8, font: normal, color: rgb(.38, .41, .39) });
     sheet.drawText(`${index + 1} / ${pages.length}`, { x: pageWidth - right - 34, y: 34, size: 8, font: normal, color: rgb(.38, .41, .39) });
