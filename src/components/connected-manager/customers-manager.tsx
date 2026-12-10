@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useEffect, type FormEvent } from "react";
+import { useMemo, useState, useEffect, useCallback, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarClock, CalendarDays, CalendarPlus, Check, ChevronDown, CircleDollarSign, Clock3, Pencil, Plus, Save, Trash2, UserRound, UserPlus, X } from "lucide-react";
 import { PageHeader } from "@/components/ui";
@@ -426,7 +426,7 @@ export function CustomersManager({
     "APPOINTMENTS" | "SUBSCRIPTIONS"
   >("APPOINTMENTS");
   const [historySubscriptionFilter, setHistorySubscriptionFilter] =
-    useState<HistorySubscriptionFilter>("ALL");
+    useState<HistorySubscriptionFilter>("ACTIVE");
   const [customerFilter, setCustomerFilter] =
     useState<CustomerFilter>("ACTIVE");
   const [subscriptionFilter, setSubscriptionFilter] =
@@ -578,6 +578,15 @@ export function CustomersManager({
   const availableSubscriptionRescheduleDates = subscriptionRescheduleDateAvailabilityMatches
     ? subscriptionRescheduleDateAvailability.dates
     : [];
+
+  const openCustomerHistory = useCallback((
+    customer: CustomerRecord,
+    tab: "APPOINTMENTS" | "SUBSCRIPTIONS" = "APPOINTMENTS",
+  ) => {
+    setHistoryCustomer(customer);
+    setHistoryTab(tab);
+    setHistorySubscriptionFilter("ACTIVE");
+  }, []);
 
   useEffect(() => {
     const request = subscriptionRescheduleDateRequest;
@@ -996,8 +1005,7 @@ export function CustomersManager({
       queueMicrotask(() => {
         setEditing(null);
         setFormOpen(false);
-        setHistoryCustomer(customer);
-        setHistoryTab("APPOINTMENTS");
+        openCustomerHistory(customer, "APPOINTMENTS");
         setSubscriptionControlId(null);
       });
       return;
@@ -1009,8 +1017,7 @@ export function CustomersManager({
       queueMicrotask(() => {
         setEditing(null);
         setFormOpen(false);
-        setHistoryCustomer(customer);
-        setHistoryTab("SUBSCRIPTIONS");
+        openCustomerHistory(customer, "SUBSCRIPTIONS");
         setSubscriptionControlId(subscriptionId);
       });
       return;
@@ -1019,8 +1026,7 @@ export function CustomersManager({
       queueMicrotask(() => {
         setEditing(null);
         setFormOpen(false);
-        setHistoryCustomer(customer);
-        setHistoryTab("SUBSCRIPTIONS");
+        openCustomerHistory(customer, "SUBSCRIPTIONS");
         setSubscriptionControlId(null);
       });
       return;
@@ -1034,7 +1040,7 @@ export function CustomersManager({
         setHistoryCustomer(null);
       });
     }
-  }, [contractsModuleEnabled, customers, subscriptions]);
+  }, [contractsModuleEnabled, customers, openCustomerHistory, subscriptions]);
 
   function customerAppointments(customerId: string) {
     return appointments
@@ -2661,11 +2667,7 @@ export function CustomersManager({
                   <button
                     className={`${styles.button} ${styles.buttonSoft} ${styles.buttonSmall}`}
                     type="button"
-                    onClick={() => {
-                      setHistoryCustomer(customer);
-                      setHistoryTab("APPOINTMENTS");
-                      setHistorySubscriptionFilter("ALL");
-                    }}
+                    onClick={() => openCustomerHistory(customer)}
                   >
                     Agendamentos e Assinaturas
                   </button>
@@ -2846,7 +2848,10 @@ export function CustomersManager({
                         : styles.tab
                     }
                     type="button"
-                    onClick={() => setHistoryTab("SUBSCRIPTIONS")}
+                    onClick={() => {
+                      setHistorySubscriptionFilter("ACTIVE");
+                      setHistoryTab("SUBSCRIPTIONS");
+                    }}
                   >
                     Assinaturas
                   </button>
